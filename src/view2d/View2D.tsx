@@ -4,6 +4,7 @@ import { pos2, FLOOR2D_OFFSET, FLOOR_BOUNDS } from '../lib/layout.ts'
 import { projector, pickAt } from '../lib/projector.ts'
 import { onCmd, reducedMotion } from '../lib/bus.ts'
 import { pickDevice } from '../lib/pick.ts'
+import { visibleCenterOffset } from '../lib/occlusion.ts'
 import { visuals, MAX_VISUALS, player, linkLoadLevel } from '../anim/player.ts'
 import { DEVICE_COLOR, LOAD_COLOR, C } from '../lib/colors.ts'
 import { DEVICE_PATHS } from '../ui/icons.tsx'
@@ -48,6 +49,13 @@ function fitAll(net: Net, W: number, H: number, mobile: boolean): VB {
   const w = Math.max(maxX - minX, ((maxY - minY) * W) / Math.max(200, usableH))
   const cy = (minY + maxY) / 2 + ((mobile ? 20 : 10) / H) * ((w * H) / W)
   return { cx: (minX + maxX) / 2, cy, w }
+}
+
+/** Pusat viewBox supaya titik p tampil di tengah area yang tidak tertutup panel. */
+function centerOn(p: { x: number; y: number }, w: number, W: number, H: number) {
+  const { dx, dy } = visibleCenterOffset(W, H)
+  const k = w / W
+  return { cx: p.x - dx * k, cy: p.y - dy * k }
 }
 
 export function View2D() {
@@ -105,11 +113,7 @@ export function View2D() {
         if (!d) return
         const p = pos2(d)
         const w = st.isMobile ? 16 : 24
-        // Geser sedikit agar perangkat tidak tertutup panel.
-        const h = (w * H) / W
-        const shiftX = !st.isMobile && W > 900 ? w * 0.12 : 0
-        const shiftY = st.isMobile ? h * 0.18 : 0
-        const t = { cx: p.x + shiftX, cy: p.y + shiftY, w }
+        const t = { ...centerOn(p, w, W, H), w }
         follow.current = c.follow ? c.id : null
         if (instant || rm) {
           vb.current = t
@@ -136,7 +140,7 @@ export function View2D() {
         const ys = ps.map((p) => p.y)
         const w = clampW(Math.max(st.isMobile ? 16 : 24, Math.max(...xs) - Math.min(...xs) + 8, ((Math.max(...ys) - Math.min(...ys) + 8) * W) / H))
         follow.current = null
-        const t = { cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2, w }
+        const t = { ...centerOn({ x: (Math.max(...xs) + Math.min(...xs)) / 2, y: (Math.max(...ys) + Math.min(...ys)) / 2 }, w, W, H), w }
         if (rm) vb.current = t
         else target.current = t
       }
@@ -277,16 +281,14 @@ export function View2D() {
           const pa = pos2(a)
           const pb = pos2(b)
           const base = target.current ?? vb.current
-          target.current = { ...base, cx: pa.x + (pb.x - pa.x) * v.t, cy: pa.y + (pb.y - pa.y) * v.t }
+          const { W, H } = size()
+          target.current = { ...base, ...centerOn({ x: pa.x + (pb.x - pa.x) * v.t, y: pa.y + (pb.y - pa.y) * v.t }, base.w, W, H) }
         }
       } else if (follow.current && st.net.devices[follow.current]) {
         const p = pos2(st.net.devices[follow.current])
         const base = target.current ?? vb.current
         const { W, H } = size()
-        const h = (base.w * H) / W
-        const shiftX = !st.isMobile && W > 900 ? base.w * 0.12 : 0
-        const shiftY = st.isMobile ? h * 0.18 : 0
-        target.current = { ...base, cx: p.x + shiftX, cy: p.y + shiftY }
+        target.current = { ...base, ...centerOn(p, base.w, W, H) }
       }
       if (target.current) {
         const k = 1 - Math.exp(-dt * 6)
