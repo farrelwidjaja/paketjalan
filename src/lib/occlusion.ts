@@ -32,6 +32,8 @@ export function visibleRect(W: number, H: number): Rect | null {
     const c = ctl.getBoundingClientRect()
     // Kontrol kamera berupa baris di atas panel bawah: sisakan tingginya.
     if (c.width > c.height && c.bottom > r.bottom - 80) r.bottom = Math.min(r.bottom, c.top)
+    // Kontrol kamera berupa kolom di tepi kanan: jangan taruh perangkat di bawahnya.
+    else if (c.height >= c.width && c.left > (r.left + r.right) / 2) r.right = Math.min(r.right, c.left - 4)
   }
   if (r.right - r.left < 160 || r.bottom - r.top < 120) return null
   return r
