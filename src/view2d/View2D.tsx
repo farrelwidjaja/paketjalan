@@ -4,7 +4,7 @@ import { pos2, FLOOR2D_OFFSET, FLOOR_BOUNDS, BACKUP_OFFSET, sideOf } from '../li
 import { projector, pickAt, setProjector, clearProjector } from '../lib/projector.ts'
 import { onCmd, reducedMotion } from '../lib/bus.ts'
 import { pickDevice } from '../lib/pick.ts'
-import { visibleCenterOffset } from '../lib/occlusion.ts'
+import { visibleCenterOffset, visibleRect } from '../lib/occlusion.ts'
 import { visuals, MAX_VISUALS, player, linkLoadLevel } from '../anim/player.ts'
 import { DEVICE_COLOR, LOAD_COLOR, C } from '../lib/colors.ts'
 import { DEVICE_PATHS } from '../ui/icons.tsx'
@@ -12,7 +12,7 @@ import { linkStates, deviceIssue } from '../lib/status.ts'
 import { linkVlan } from '../sim/engine.ts'
 import { VLANS } from '../sim/topology.ts'
 const TRAIL = 4
-import { devR, fitAll, type VB } from '../lib/fit2d.ts'
+import { devR, fitAll, fitRect, type VB } from '../lib/fit2d.ts'
 
 /** Pusat viewBox supaya titik p tampil di tengah area yang tidak tertutup panel. */
 function centerOn(p: { x: number; y: number }, w: number, W: number, H: number) {
@@ -114,7 +114,8 @@ export function View2D() {
         } else target.current = t
       } else if (c.type === 'reset') {
         follow.current = null
-        const t = fitAll(st.net, W, H, st.isMobile)
+        const vr = visibleRect(W, H)
+        const t = vr ? fitRect(st.net, W, H, vr) : fitAll(st.net, W, H, st.isMobile)
         if (instant || rm) {
           vb.current = t
           target.current = null
@@ -337,8 +338,27 @@ export function View2D() {
       }
     }
     raf = requestAnimationFrame(loop)
+    // Saat panel dibuka atau ditutup, muatkan ulang jaringan ke area yang masih terlihat,
+    // kecuali pengguna sedang melihat satu perangkat atau mengikuti paket.
+    let refit = 0
+    const unsub = useApp.subscribe((s, p) => {
+      if (s.panel === p.panel) return
+      clearTimeout(refit)
+      // Tunggu animasi masuk panel selesai agar ukurannya sudah tetap.
+      refit = window.setTimeout(() => {
+        const st = useApp.getState()
+        if (st.selected || st.panel === 'tour' || follow.current || st.log.running || st.focus) return
+        const { W, H } = size()
+        const vr = visibleRect(W, H)
+        const t = vr ? fitRect(st.net, W, H, vr) : fitAll(st.net, W, H, st.isMobile)
+        if (reducedMotion()) vb.current = t
+        else target.current = t
+      }, 280)
+    })
     return () => {
       cancelAnimationFrame(raf)
+      clearTimeout(refit)
+      unsub()
       off()
       svg.removeEventListener('pointerdown', onDown)
       svg.removeEventListener('pointermove', onMove)

@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { initialNet } from '../src/sim/topology.ts'
 import { pos2 } from '../src/lib/layout.ts'
-import { fitAll, toScreen2d, devR } from '../src/lib/fit2d.ts'
+import { fitAll, fitRect, toScreen2d, devR } from '../src/lib/fit2d.ts'
 import { center3, MODEL_R } from '../src/lib/dims.ts'
 import { homeCamera } from '../src/lib/home3d.ts'
 import { searchDevices } from '../src/lib/search.ts'
@@ -135,6 +135,21 @@ ok(names('Router Inti')[0] === 'Router Inti', 'nama persis muncul pertama')
 ok(names('laptop magang')[0] === 'Laptop Magang', 'laptop magang menemukan Laptop Magang')
 ok(names('router').slice(0, 2).sort().join() === 'Router Inti,Router Utama', 'kata router menemukan kedua router')
 ok(searchDevices(all, 'xyzzy', net).length === 0, 'xyzzy tidak memberi hasil')
+
+// Peta dimuatkan ke area di atas panel bawah (HP) dan di samping panel kanan (desktop).
+for (const [W, H, r, nm] of [
+  [390, 844, { left: 0, right: 390, top: 60, bottom: 330 }, 'HP 390 dengan panel bawah'],
+  [320, 640, { left: 0, right: 320, top: 60, bottom: 250 }, 'HP 320 dengan panel bawah'],
+  [1440, 813, { left: 0, right: 1040, top: 60, bottom: 720 }, 'desktop dengan panel kanan'],
+] as const) {
+  const v = fitRect(net, W, H, r)
+  const inside = devs.every((d) => {
+    const p = pos2(d)
+    const s2 = toScreen2d(v, W, H, p.x, p.y)
+    return s2.x >= r.left && s2.x <= r.right && s2.y >= r.top && s2.y <= r.bottom
+  })
+  ok(inside, `semua perangkat berada di area terlihat (${nm})`)
+}
 
 console.log(`\nTampilan: ${pass} lulus, ${failN} gagal`)
 if (failN) process.exit(1)

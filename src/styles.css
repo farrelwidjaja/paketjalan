@@ -574,7 +574,7 @@ p {
   width: auto;
   top: auto;
   bottom: calc(var(--dock-h) + var(--safe-b));
-  max-height: 56dvh;
+  max-height: 52dvh;
   border-radius: 18px 18px 0 0;
   border-bottom: 0;
 }
@@ -1716,10 +1716,15 @@ tbody tr:hover {
     max-width: none;
     justify-content: flex-start;
   }
+  /* Ketujuh alat selalu muat di lebar layar tanpa perlu digeser. */
   .dock-btn {
-    min-width: 62px;
+    flex: 1 1 0;
+    min-width: 44px;
     min-height: 58px;
-    font-size: 12px;
+    padding: 0 1px;
+    font-size: 11.5px;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
   }
   .viewctl {
     right: 10px;
@@ -1730,7 +1735,7 @@ tbody tr:hover {
   .app.has-right .viewctl,
   .app.has-left .viewctl {
     flex-direction: row;
-    bottom: calc(var(--dock-h) + var(--sheet-h, 56dvh) + 8px + var(--safe-b));
+    bottom: calc(var(--dock-h) + var(--sheet-h, 52dvh) + 8px + var(--safe-b));
   }
   .ctl {
     width: 46px;
@@ -1764,6 +1769,12 @@ tbody tr:hover {
   }
   .kinds {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 350px) {
+  .dock-btn {
+    font-size: 10.5px;
+    letter-spacing: -0.02em;
   }
 }
 @media (max-width: 760px) and (orientation: landscape) and (max-height: 500px) {

@@ -38,6 +38,30 @@ export function fitAll(net: Net, W: number, H: number, mobile: boolean): VB {
   return { cx: (minX + maxX) / 2, cy, w }
 }
 
+/** Muatkan seluruh jaringan ke dalam area layar tertentu (misalnya di atas panel bawah). */
+export function fitRect(net: Net, W: number, H: number, r: { left: number; right: number; top: number; bottom: number }): VB {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const d of Object.values(net.devices)) {
+    const p = pos2(d)
+    minX = Math.min(minX, p.x)
+    maxX = Math.max(maxX, p.x)
+    minY = Math.min(minY, p.y)
+    maxY = Math.max(maxY, p.y)
+  }
+  minX -= 2
+  maxX += 2
+  minY -= 2
+  maxY += 2.2
+  const k = Math.min((r.right - r.left - 12) / (maxX - minX), (r.bottom - r.top - 12) / (maxY - minY))
+  const w = Math.min(70, W / Math.max(k, 1e-3))
+  const kk = W / w
+  const cx = (minX + maxX) / 2 - ((r.left + r.right) / 2 - W / 2) / kk
+  const cy = (minY + maxY) / 2 - ((r.top + r.bottom) / 2 - H / 2) / kk
+  return { cx, cy, w }
+}
 
 /** Ubah koordinat peta 2D ke piksel layar untuk viewBox tertentu. */
 export function toScreen2d(v: VB, W: number, H: number, x: number, y: number) {
