@@ -54,6 +54,25 @@ export default function App() {
     else delete document.documentElement.dataset.calm
   }, [calm])
 
+  // Setelah paket yang diikuti kamera selesai, tampilkan lagi seluruh jaringan
+  // supaya hasilnya bisa dibaca bersama peta yang utuh.
+  useEffect(() => {
+    let t = 0
+    const unsub = useApp.subscribe((s, p) => {
+      if (!p.log.running || s.log.running || !s.prefs.followPacket) return
+      clearTimeout(t)
+      t = window.setTimeout(() => {
+        const st = useApp.getState()
+        if (st.log.running || st.selected || st.focus || st.panel === 'tour') return
+        cmd({ type: 'reset' })
+      }, 700)
+    })
+    return () => {
+      clearTimeout(t)
+      unsub()
+    }
+  }, [])
+
   useEffect(() => {
     startPlayer()
     const st = useApp.getState()
