@@ -258,6 +258,7 @@ export function View2D() {
 
     let raf = 0
     let last = performance.now()
+    let lastTagFs = ''
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop)
       const dt = Math.min(0.05, (now - last) / 1000)
@@ -295,6 +296,12 @@ export function View2D() {
       const v = vb.current
       const h = (v.w * H) / W
       svg.setAttribute('viewBox', `${v.cx - v.w / 2} ${v.cy - h / 2} ${v.w} ${h}`)
+      // Tulisan Cadangan tetap sekitar 11 piksel di layar, berapa pun zoomnya.
+      const tagfs = Math.min(1.2, (11 * v.w) / W).toFixed(3)
+      if (tagfs !== lastTagFs) {
+        lastTagFs = tagfs
+        svg.style.setProperty('--tagfs', `${tagfs}px`)
+      }
       projector.version++
 
       // Paket
