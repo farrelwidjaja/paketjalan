@@ -32,9 +32,10 @@ export function fitAll(net: Net, W: number, H: number, mobile: boolean): VB {
   minY -= 2.5
   maxY += 3
   // Sisakan ruang untuk bilah atas dan bawah.
-  const usableH = H - (mobile ? 150 : 140)
+  const landscapePhone = W > H && H < 500
+  const usableH = H - (landscapePhone ? 124 : mobile ? 150 : 140)
   const w = Math.max(maxX - minX, ((maxY - minY) * W) / Math.max(200, usableH))
-  const cy = (minY + maxY) / 2 + ((mobile ? 20 : 10) / H) * ((w * H) / W)
+  const cy = (minY + maxY) / 2 + ((landscapePhone ? 2 : mobile ? 20 : 10) / H) * ((w * H) / W)
   return { cx: (minX + maxX) / 2, cy, w }
 }
 
