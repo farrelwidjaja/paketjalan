@@ -7,6 +7,7 @@ import { VLANS } from '../sim/topology.ts'
 import { hostCfg, isEndHost, hostVlan } from '../sim/engine.ts'
 import { openDevice } from '../lib/pick.ts'
 import { deviceIssue } from '../lib/status.ts'
+import { NetworkTables } from './Tables.tsx'
 
 function Modal({ title, onClose, children, wide, label }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; label: string }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -56,7 +57,13 @@ export function SettingsModal({ webgl }: { webgl: boolean }) {
       <Toggle label="Lalu lintas latar" desc="Paket kecil yang lalu-lalang seperti di kantor sungguhan" on={prefs.ambient} set={(v) => st.setPref('ambient', v)} />
       <Toggle label="Warna VLAN" desc="Oranye VLAN 10 Staf, hijau VLAN 20 Tamu, ungu VLAN 30 Server, biru es trunk" on={prefs.vlanColors} set={(v) => st.setPref('vlanColors', v)} />
       {webgl && <Toggle label="Tampilan 2D" desc="Peta datar dilihat dari atas, tetap bisa diklik" on={prefs.mode2d} set={(v) => st.setPref('mode2d', v)} />}
-      <Toggle label="Suara" desc="Bunyi pelan saat paket lewat dan sampai" on={prefs.sound} set={(v) => st.setPref('sound', v)} />
+      <Toggle label="Suara" desc="Bunyi pelan saat paket lewat dan sampai. Mati sejak awal." on={prefs.sound} set={(v) => st.setPref('sound', v)} />
+      <Toggle
+        label="Kurangi gerakan"
+        desc="Kamera langsung pindah tanpa terbang dan animasi hiasan berhenti. Otomatis aktif bila perangkatmu diatur mengurangi gerakan."
+        on={prefs.calm}
+        set={(v) => st.setPref('calm', v)}
+      />
       {webgl && !prefs.mode2d && (
         <fieldset className="quality">
           <legend>Kualitas grafis 3D</legend>
@@ -93,10 +100,9 @@ export function SettingsModal({ webgl }: { webgl: boolean }) {
 
 export function HelpModal() {
   const st = useApp.getState()
-  const hide = useApp((s) => s.prefs.hideHelp)
-  const [dont, setDont] = useState(hide)
+  // Bantuan otomatis hanya muncul sekali. Setelah ditutup, pilihan ini diingat tanpa perlu dicentang.
   const close = () => {
-    st.setPref('hideHelp', dont)
+    if (!st.prefs.hideHelp) st.setPref('hideHelp', true)
     st.set({ helpOpen: false })
   }
   return (
@@ -133,10 +139,7 @@ export function HelpModal() {
           <strong>Bangun:</strong> tambah perangkat dan kabel sendiri.
         </li>
       </ul>
-      <label className="check">
-        <input type="checkbox" checked={dont} onChange={(e) => setDont(e.target.checked)} />
-        <span>Jangan tampilkan lagi saat membuka halaman</span>
-      </label>
+      <p className="muted small">Panduan ini hanya muncul otomatis sekali. Buka lagi kapan saja lewat tombol Bantuan (?) di kanan atas.</p>
       <div className="modal-foot">
         <button className="btn primary" onClick={close}>
           Mulai
@@ -224,6 +227,15 @@ export function DeviceListModal() {
             </ul>
           </section>
         ))}
+    </Modal>
+  )
+}
+
+export function TablesModal() {
+  const st = useApp.getState()
+  return (
+    <Modal title="Tabel jaringan" label="Tabel MAC, ARP, routing, NAT, dan DNS" onClose={() => st.set({ tablesOpen: false })} wide>
+      <NetworkTables />
     </Modal>
   )
 }

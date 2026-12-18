@@ -10,12 +10,13 @@ import { prefixToMask, isValidIp, isNetOrBroadcast, sameSubnet, inNet, isApipa }
 import { deviceIssue } from '../lib/status.ts'
 import { cmd } from '../lib/bus.ts'
 import type { Device, Net } from '../sim/types.ts'
+import { ArpCache, BackupLinks, DesignNotes, NatRows } from './Tables.tsx'
 
 const SERVICE_INFO: Record<string, { name: string; port: string; text: string }> = {
   web: { name: 'Website (HTTP/HTTPS)', port: 'TCP 80 dan 443', text: 'Menyajikan halaman intranet.kantor.internal.' },
   file: { name: 'Berbagi file (SMB)', port: 'TCP 445', text: 'Tempat menyimpan dan mengambil dokumen bersama.' },
   dns: { name: 'DNS', port: 'UDP 53', text: 'Menerjemahkan nama menjadi alamat IP untuk staf.' },
-  chat: { name: 'Chat kantor', port: 'TCP 443', text: 'Meneruskan pesan antar-karyawan.' },
+  chat: { name: 'Chat kantor', port: 'TCP 5222', text: 'Meneruskan pesan antar-karyawan.' },
   print: { name: 'Cetak (IPP)', port: 'TCP 631', text: 'Menerima dokumen untuk dicetak.' },
   dhcp: { name: 'DHCP', port: 'UDP 67', text: 'Membagikan IP otomatis ke VLAN 10 dan VLAN 20.' },
 }
@@ -192,7 +193,10 @@ function DeviceBody({ d, net }: { d: Device; net: Net }) {
 
       {d.type === 'ap' && <SsidTable d={d} />}
       {d.type === 'router' && <RouterTables d={d} net={net} />}
-      {d.type === 'switch' && <MacTable d={d} net={net} />}
+      {(d.type === 'switch' || d.type === 'ap') && <MacTable d={d} net={net} />}
+      {d.type !== 'switch' && d.type !== 'internet' && <ArpCache d={d} net={net} />}
+      <BackupLinks d={d} />
+      <DesignNotes d={d} />
       {(d.services?.length ?? 0) > 0 && d.type !== 'internet' && (
         <section>
           <h3>Layanan</h3>
@@ -314,7 +318,6 @@ function Ports({ d, net, building }: { d: Device; net: Net; building: boolean })
 function RouterTables({ d, net }: { d: Device; net: Net }) {
   const rt = routingTable(net, d.id)
   const st = useApp.getState()
-  const nat = d.id === 'r1' ? RT.nat : []
   const ospfLinks = linksOf(net, d.id).filter((l) => net.devices[other(l, d.id)]?.type === 'router')
   return (
     <>
@@ -344,7 +347,10 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
                       {r.via ?? 'langsung'}
                       <div className="muted small">{r.iface.name}</div>
                     </td>
-                    <td className="mono">{r.type === 'S' ? '–' : r.cost}</td>
+                    <td className="mono">
+                      {r.type === 'S' ? '-' : r.cost}
+                      {r.type === 'O' && <div className="muted small">{`${r.pathCost} + ${r.destCost}`}</div>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -352,7 +358,7 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
           </div>
         )}
         <p className="muted small">
-          C = jaringan yang tersambung langsung. O = rute hasil OSPF. O*E2 = rute default yang dibagikan lewat OSPF. S = rute statis buatan admin (tanpa cost OSPF). 0.0.0.0/0 artinya "semua tujuan lain".
+          C = jaringan yang tersambung langsung. O = rute hasil OSPF; cost-nya dijumlah dari cost link menuju router lain ditambah cost port router itu ke jaringan tujuan (contoh: 10 + 10 = 20). O*E2 = rute default yang dibagikan lewat OSPF. S = rute statis buatan admin (tanpa cost OSPF). 0.0.0.0/0 artinya "semua tujuan lain".
         </p>
       </section>
       {ospfLinks.length > 0 && (
@@ -364,7 +370,7 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
               const up = l.up && o.online && d.online
               return (
                 <li key={l.id}>
-                  {o.name} lewat {portOf(l, d.id)} (cost {l.ospfCost ?? '-'}, jalur {l.role ?? '-'}):{' '}
+                  {`${o.name} lewat ${portOf(l, d.id)} (cost ${l.ospfCost ?? '-'}, link ${l.role ?? '-'}): `}
                   <span className={up ? 'ok-t' : 'bad-t'}>{up ? 'terhubung' : 'terputus'}</span>
                 </li>
               )
@@ -376,36 +382,8 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
         <section>
           <h3>Tabel NAT</h3>
           {!net.services.nat && <p className="bad-t">NAT dimatikan.</p>}
-          {nat.length === 0 ? (
-            <p className="muted">Masih kosong. Kirim paket dari dalam kantor ke Internet untuk mengisinya.</p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>IP dalam</th>
-                    <th>IP luar</th>
-                    <th>Tujuan</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {nat
-                    .slice()
-                    .reverse()
-                    .map((e, i) => (
-                      <tr key={i}>
-                        <td className="mono">{e.inside}</td>
-                        <td className="mono">{e.outside}</td>
-                        <td className="mono">
-                          {e.dest}
-                          <div className="muted small">{e.proto}</div>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <NatRows />
+          <p className="muted small">PAT: banyak perangkat berbagi satu IP publik dengan cara membedakan nomor port. Balasan dari Internet dicocokkan dengan baris di tabel ini.</p>
         </section>
       )}
     </>
@@ -424,7 +402,7 @@ function MacTable({ d, net }: { d: Device; net: Net }) {
     <section>
       <h3>Tabel MAC</h3>
       {rows.length === 0 ? (
-        <p className="muted">Masih kosong. Kirim paket yang lewat switch ini, lalu lihat switch mencatat MAC pengirim dan port asalnya.</p>
+        <p className="muted">Masih kosong. Kirim paket yang lewat perangkat ini, lalu lihat ia mencatat MAC pengirim dan port asalnya.</p>
       ) : (
         <div className="table-wrap">
           <table>
@@ -571,8 +549,17 @@ function IpEditor({ d }: { d: Device }) {
         <div className="form">
           <label className="field">
             <span>IP address</span>
-            <input inputMode="decimal" value={ip} onChange={(e) => setIp(e.target.value.trim())} aria-invalid={!!errors.ip} placeholder="192.168.10.50" />
-            {errors.ip && <em className="err">{errors.ip}</em>}
+            <input inputMode="decimal" value={ip} onChange={(e) => setIp(e.target.value.trim())} aria-invalid={!!errors.ip} aria-describedby={errors.ip ? 'ip-err' : undefined} placeholder="192.168.10.50" />
+            {errors.ip && (
+              <em
+                className="err"
+                id="ip-err"
+                role="alert"
+                ref={(el) => el?.parentElement?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}
+              >
+                {errors.ip}
+              </em>
+            )}
           </label>
           <label className="field">
             <span>Subnet mask</span>

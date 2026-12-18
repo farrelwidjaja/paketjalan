@@ -1,7 +1,7 @@
 import { planTrip, applyLearn, isEndHost } from '../sim/engine.ts'
 import type { Header, Leg, PacketKind, Step, Trip } from '../sim/types.ts'
 import { useApp, RT } from '../state/store.ts'
-import { PACKET_COLOR } from '../lib/colors.ts'
+import { PACKET_COLOR, PACKET_NAME } from '../lib/colors.ts'
 import { sfx } from '../lib/sound.ts'
 
 /** Satu titik cahaya paket yang sedang bergerak di sebuah link. */
@@ -14,6 +14,8 @@ export interface Visual {
   alpha: number
   size: number
   main: boolean
+  /** Nama jenis paket untuk penanda teks (paket utama). */
+  label: string
 }
 
 export interface FlatStep extends Step {
@@ -63,10 +65,9 @@ export function flatSteps(trip: Trip | null): FlatStep[] {
 function segDur(trip: Trip, leg: number, k: number) {
   const seg = trip.legs[leg].segs[k]
   const l = useApp.getState().net.links[seg.link]
-  if (!l) return 0.5
-  if (l.medium === 'wan') return 0.95
-  if (l.medium === 'wifi') return 0.7
-  return 0.55
+  const base = !l ? 0.5 : l.medium === 'wan' ? 0.95 : l.medium === 'wifi' ? 0.7 : 0.55
+  // ARP dan jabat tangan TCP/TLS diputar lebih cepat supaya inti perjalanan tetap menonjol.
+  return seg.ctl || trip.legs[leg].fast ? base * 0.55 : base
 }
 
 function makeRun(trip: Trip, kind: Run['kind'], delay = 0): Run {
@@ -75,10 +76,21 @@ function makeRun(trip: Trip, kind: Run['kind'], delay = 0): Run {
   return { trip, segs, cursor: 0, elapsed: 0, delay, kind, done: false }
 }
 
-function colorFor(trip: Trip, leg: number) {
+function colorFor(trip: Trip, leg: number, k: number) {
   const L = trip.legs[leg]
+  if (L.segs[k]?.ctl) return PACKET_COLOR.arp
   if (L.kind === 'dns') return PACKET_COLOR.dns
   return PACKET_COLOR[trip.kind]
+}
+
+function labelFor(trip: Trip, leg: number, k: number) {
+  const L = trip.legs[leg]
+  const c = L.segs[k]?.ctl
+  if (c) return c === 'arp-req' ? 'ARP request' : 'ARP reply'
+  if (L.kind === 'tcp' || L.kind === 'tls') return L.label
+  if (L.kind === 'dns') return 'DNS'
+  if (L.kind === 'reply') return `${PACKET_NAME[trip.kind]} (balasan)`
+  return PACKET_NAME[trip.kind]
 }
 
 let mainFlat: FlatStep[] = []
@@ -174,7 +186,7 @@ function spawnAmbient() {
   if (h.type === 'phone' && f.to === 'prn') return
   const trip = planTrip(st.net, RT, h.id, f.to, f.kind, performance.now(), true)
   // Latar cukup memperlihatkan perjalanan pertama.
-  const first = trip.legs.find((l) => l.kind !== 'dns' && l.segs.length) ?? trip.legs[0]
+  const first = trip.legs.find((l) => l.kind === trip.kind && l.segs.length) ?? trip.legs.find((l) => l.kind !== 'dns' && l.segs.length) ?? trip.legs[0]
   if (!first || !first.segs.length) return
   const t2: Trip = { ...trip, legs: [first] }
   runs.push(makeRun(t2, 'ambient'))
@@ -255,7 +267,8 @@ function tick(now: number) {
         from: seg.from,
         to: seg.to,
         t: Math.min(1, r.elapsed / cur.dur),
-        color: colorFor(r.trip, cur.leg),
+        color: colorFor(r.trip, cur.leg, cur.k),
+        label: r.kind === 'main' ? labelFor(r.trip, cur.leg, cur.k) : '',
         alpha: r.kind === 'ambient' ? 0.45 : 1,
         size: r.kind === 'ambient' ? 0.55 : r.kind === 'burst' ? 0.85 : 1,
         main: r.kind === 'main',

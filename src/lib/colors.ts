@@ -13,14 +13,27 @@ export const C = {
   up: '#4ADE80',
   down: '#FF4D4D',
   warn: '#FFD166',
+  /** Link cadangan: putus-putus dan merah muda, beda dari warna VLAN. */
+  backup: '#F59AC0',
 }
 
-export const PACKET_COLOR: Record<PacketKind | 'dns', string> = {
+export const PACKET_COLOR: Record<PacketKind | 'dns' | 'arp', string> = {
   ping: '#FFE08A',
   web: '#FF6B1A',
   file: '#8FD3F4',
   chat: '#4FD1A5',
   dns: '#B794F6',
+  arp: '#F7F3EC',
+}
+
+/** Nama singkat jenis paket, dipakai bersama warna supaya tidak bergantung pada warna saja. */
+export const PACKET_NAME: Record<PacketKind | 'dns' | 'arp', string> = {
+  ping: 'Ping',
+  web: 'Website',
+  file: 'File',
+  chat: 'Chat',
+  dns: 'DNS',
+  arp: 'ARP',
 }
 
 export const DEVICE_COLOR: Record<DeviceType, string> = {

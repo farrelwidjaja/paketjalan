@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { initialNet, cloneNet } from '../sim/topology.ts'
-import { newRuntime, renewLease } from '../sim/engine.ts'
+import { newRuntime, renewLease, clearRuntime } from '../sim/engine.ts'
 import type { Net, PacketKind, Trip } from '../sim/types.ts'
 import { MISSIONS, type MissionFlags } from '../sim/missions.ts'
 import { restoreNormal } from '../sim/scenarios.ts'
@@ -17,10 +17,14 @@ export interface Prefs {
   mode2d: boolean
   quality: Quality
   sound: boolean
+  /** Kurangi gerakan: kamera berpindah langsung dan animasi hiasan berhenti. */
+  calm: boolean
   followPacket: boolean
   speed: number
   hideHelp: boolean
   tipDismissed: boolean
+  /** Versi preferensi, untuk memperbarui nilai bawaan lama. */
+  v?: number
 }
 
 const DEFAULT_PREFS: Prefs = {
@@ -31,10 +35,23 @@ const DEFAULT_PREFS: Prefs = {
   mode2d: false,
   quality: 'auto',
   sound: false,
-  followPacket: false,
+  calm: false,
+  followPacket: true,
   speed: 1,
   hideHelp: false,
   tipDismissed: false,
+  v: 2,
+}
+
+function loadPrefs(): Prefs {
+  const saved = load<Partial<Prefs>>('preferensi', {})
+  const p = { ...DEFAULT_PREFS, ...saved }
+  if ((saved.v ?? 1) < 2) {
+    // Versi 2: kamera mengikuti paket secara bawaan.
+    p.followPacket = true
+    p.v = 2
+  }
+  return p
 }
 
 export interface LogState {
@@ -84,6 +101,7 @@ interface AppState {
   settingsOpen: boolean
   helpOpen: boolean
   aboutOpen: boolean
+  tablesOpen: boolean
   form: { src: string; dst: string; kind: PacketKind }
   log: LogState
   missions: MissionState
@@ -92,6 +110,8 @@ interface AppState {
   build: { connectFrom: string | null; mode: 'move' | 'connect' }
   effQuality: 'low' | 'mid' | 'high'
   isMobile: boolean
+  /** Layar sempit (di bawah 1200 px): panel kiri dan kanan tidak tampil bersamaan. */
+  isNarrow: boolean
 
   bump: () => void
   setPref: <K extends keyof Prefs>(k: K, v: Prefs[K]) => void
@@ -117,8 +137,23 @@ interface AppState {
   set: (p: Partial<AppState>) => void
 }
 
+/** Perbarui topologi tersimpan dari versi lama: MAC antarmuka router mengikuti topologi awal terbaru. */
+function migrateNet(n: Net): Net {
+  const fresh = initialNet()
+  for (const d of Object.values(n.devices)) {
+    const f = fresh.devices[d.id]
+    if (!f || d.type !== 'router' || !d.ifaces || !f.ifaces) continue
+    for (const i of d.ifaces) {
+      const fi = f.ifaces.find((x) => x.id === i.id)
+      if (fi) i.mac = fi.mac
+    }
+  }
+  n.lastLeases ||= {}
+  return n
+}
+
 const savedBase = load<Net | null>('topologi', null)
-const startBase = savedBase && savedBase.devices && savedBase.links ? savedBase : initialNet()
+const startBase = savedBase && savedBase.devices && savedBase.links ? migrateNet(savedBase) : initialNet()
 
 export const RT = newRuntime()
 
@@ -129,7 +164,7 @@ export const useApp = create<AppState>((set, get) => ({
   net: cloneNet(startBase),
   base: startBase,
   rev: 0,
-  prefs: { ...DEFAULT_PREFS, ...load<Partial<Prefs>>('preferensi', {}) },
+  prefs: loadPrefs(),
   selected: null,
   hovered: null,
   focus: null,
@@ -139,6 +174,7 @@ export const useApp = create<AppState>((set, get) => ({
   settingsOpen: false,
   helpOpen: false,
   aboutOpen: false,
+  tablesOpen: false,
   form: { src: 'pc1', dst: 'srv', kind: 'ping' },
   log: EMPTY_LOG,
   missions: { done: load<Record<string, boolean>>('misi', {}), active: null, hint: 0, flags: {}, justDone: null },
@@ -147,6 +183,7 @@ export const useApp = create<AppState>((set, get) => ({
   build: { connectFrom: null, mode: 'move' },
   effQuality: 'mid',
   isMobile: typeof window !== 'undefined' ? window.matchMedia('(max-width: 760px)').matches : false,
+  isNarrow: typeof window !== 'undefined' ? window.matchMedia('(max-width: 1199px)').matches : false,
 
   bump: () => set((s) => ({ rev: s.rev + 1 })),
   setPref: (k, v) => {
@@ -161,7 +198,8 @@ export const useApp = create<AppState>((set, get) => ({
   setHovered: (id) => set({ hovered: id }),
   setFocus: (f) => set({ focus: f }),
   setTapped: (id) => set({ tapped: id }),
-  openPanel: (p) => set((s) => ({ panel: s.panel === p ? null : p })),
+  // Di layar sempit, membuka panel alat menutup panel detail perangkat.
+  openPanel: (p) => set((s) => ({ panel: s.panel === p ? null : p, selected: s.isNarrow && s.panel !== p && p !== 'tour' ? null : s.selected })),
   setForm: (f) => set((s) => ({ form: { ...s.form, ...f } })),
   setLog: (l) => set((s) => ({ log: { ...s.log, ...l } })),
   mutate: (fn, opts) => {
@@ -182,16 +220,12 @@ export const useApp = create<AppState>((set, get) => ({
   resetTopology: () => {
     const fresh = initialNet()
     save('topologi', null)
-    RT.mac = {}
-    RT.arp = {}
-    RT.nat = []
+    clearRuntime(RT)
     set((s) => ({ base: fresh, net: cloneNet(fresh), rev: s.rev + 1, selected: null }))
   },
   replaceBase: (n) => {
     save('topologi', n)
-    RT.mac = {}
-    RT.arp = {}
-    RT.nat = []
+    clearRuntime(RT)
     const net = cloneNet(n)
     for (const id of Object.keys(net.devices)) if (net.devices[id].ipMode === 'dhcp') renewLease(net, id)
     set((s) => ({ base: n, net, rev: s.rev + 1, selected: null }))

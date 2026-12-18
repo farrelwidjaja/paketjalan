@@ -63,3 +63,8 @@ export function isNetOrBroadcast(ip: string, prefix: number): boolean {
 export function cidr(ip: string, prefix: number): string {
   return `${networkOf(ip, prefix)}/${prefix}`
 }
+
+/** Blok alamat contoh untuk dokumentasi (RFC 5737), bukan alamat sungguhan. */
+export function isDocIp(ip: string) {
+  return inNet(ip, '192.0.2.0', 24) || inNet(ip, '198.51.100.0', 24) || inNet(ip, '203.0.113.0', 24)
+}

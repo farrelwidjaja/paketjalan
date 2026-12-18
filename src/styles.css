@@ -8,7 +8,7 @@
   --orange: #ff6b1a;
   --amber: #ff9e45;
   --text: #f7f3ec;
-  --muted: #a8a29e;
+  --muted: #bdb6ae;
   --ok: #4ade80;
   --bad: #ff4d4d;
   --warn: #ffd166;
@@ -79,7 +79,8 @@ p {
   color: var(--muted);
 }
 .small {
-  font-size: 12.5px;
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 .ok-t {
   color: var(--ok);
@@ -141,6 +142,25 @@ p {
   stroke-linecap: round;
   opacity: 0.9;
   transition: stroke 0.25s;
+}
+.link-tag2d {
+  fill: #f59ac0;
+  font-family: var(--body);
+  font-size: 0.55px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: #0a0a0b;
+  stroke-width: 0.16px;
+}
+.link-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(10, 10, 11, 0.88);
+  border: 1px dashed #f59ac0;
+  color: #f9c2d8;
+  font: 600 11.5px/1.4 var(--body);
+  white-space: nowrap;
 }
 .lk.s-dead {
   opacity: 0.35;
@@ -212,9 +232,29 @@ p {
 }
 .label .ls {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   font-weight: 500;
+}
+.labels .leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.labels .leaders line {
+  stroke: rgba(255, 158, 69, 0.55);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 3;
+}
+.label.behind {
+  opacity: 0.72 !important;
+}
+.label:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
 }
 .label.emph {
   border-color: var(--orange);
@@ -429,7 +469,7 @@ p {
   justify-content: center;
   gap: 3px;
   border-radius: 14px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
   transition: background 0.15s, color 0.15s;
@@ -734,7 +774,7 @@ td {
 th {
   color: var(--muted);
   font-weight: 600;
-  font-size: 12px;
+  font-size: 13px;
 }
 tr:last-child td {
   border-bottom: 0;
@@ -884,7 +924,7 @@ tbody tr:hover {
   justify-content: center;
   gap: 2px;
   padding: 6px 2px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   text-align: center;
   line-height: 1.15;
@@ -1208,7 +1248,7 @@ tbody tr:hover {
   border-radius: 50%;
   background: var(--amber);
   color: #0a0a0b;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   display: grid;
   place-items: center;
@@ -1378,6 +1418,28 @@ tbody tr:hover {
 }
 
 /* Lain-lain */
+.follow-chip {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(64px + var(--safe-t, 0px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 5px 5px 12px;
+  background: rgba(22, 22, 26, 0.96);
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  z-index: 16;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--text);
+  max-width: calc(100vw - 24px);
+}
+.follow-chip svg {
+  color: var(--amber);
+  flex: none;
+}
 .tapchip {
   position: fixed;
   left: 50%;
@@ -1657,18 +1719,18 @@ tbody tr:hover {
   .dock-btn {
     min-width: 62px;
     min-height: 58px;
-    font-size: 11px;
+    font-size: 12px;
   }
   .viewctl {
     right: 10px;
     bottom: calc(var(--dock-h) + 14px + var(--safe-b));
     gap: 6px;
   }
+  /* Saat panel bawah terbuka, kontrol kamera tetap terlihat sebagai satu baris tepat di atas panel. */
   .app.has-right .viewctl,
   .app.has-left .viewctl {
-    bottom: calc(var(--dock-h) + 56dvh + 10px + var(--safe-b));
-    opacity: 0;
-    pointer-events: none;
+    flex-direction: row;
+    bottom: calc(var(--dock-h) + var(--sheet-h, 56dvh) + 8px + var(--safe-b));
   }
   .ctl {
     width: 46px;
@@ -1705,8 +1767,18 @@ tbody tr:hover {
   }
 }
 @media (max-width: 760px) and (orientation: landscape) and (max-height: 500px) {
+  /* HP mendatar: panel menjadi lembar samping agar peta tetap punya ruang di kanan. */
   .sheet.mobile {
-    max-height: 62dvh;
+    top: 60px;
+    right: auto;
+    width: min(360px, 58vw);
+    max-height: none;
+    border-radius: 0 18px 0 0;
+  }
+  .app.has-right .viewctl,
+  .app.has-left .viewctl {
+    flex-direction: column;
+    bottom: calc(var(--dock-h) + 10px + var(--safe-b));
   }
   .dock-btn {
     min-height: 50px;
@@ -1732,4 +1804,23 @@ tbody tr:hover {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+html[data-calm='1'] *,
+html[data-calm='1'] *::before,
+html[data-calm='1'] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+.exercise {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card2, #1C1C21);
+  border: 1px solid rgba(255, 158, 69, 0.25);
+}
+.exercise .answer {
+  margin-top: 8px;
+  color: var(--text, #F7F3EC);
 }

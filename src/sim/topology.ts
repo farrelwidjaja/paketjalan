@@ -8,6 +8,7 @@ import type { Device, Link, Net } from './types.ts'
  * - VLAN 30 Server 192.168.30.0/24, gateway 192.168.30.1 (IP statis)
  * - Router Inti <-> Router Utama: 10.0.0.0/30 (link utama) dan 10.0.0.4/30 (cadangan)
  * - WAN Router Utama: 203.0.113.2/30 (blok alamat contoh untuk dokumentasi)
+ * Tiap sub-antarmuka Router Inti punya MAC sendiri supaya mudah dibedakan di header.
  * MAC memakai awalan 02 (alamat yang diatur lokal), bukan milik pabrikan sungguhan.
  */
 
@@ -79,9 +80,9 @@ const devices: Device[] = [
     online: true,
     services: ['dhcp'],
     ifaces: [
-      { id: 'r2-10', name: 'Gi0/0.10', link: 'L-r2sw1', vlan: 10, ip: '192.168.10.1', prefix: 24, mac: '02:52:02:00:00:03' },
-      { id: 'r2-20', name: 'Gi0/0.20', link: 'L-r2sw1', vlan: 20, ip: '192.168.20.1', prefix: 24, mac: '02:52:02:00:00:03' },
-      { id: 'r2-30', name: 'Gi0/0.30', link: 'L-r2sw1', vlan: 30, ip: '192.168.30.1', prefix: 24, mac: '02:52:02:00:00:03' },
+      { id: 'r2-10', name: 'Gi0/0.10', link: 'L-r2sw1', vlan: 10, ip: '192.168.10.1', prefix: 24, mac: '02:52:02:00:10:01' },
+      { id: 'r2-20', name: 'Gi0/0.20', link: 'L-r2sw1', vlan: 20, ip: '192.168.20.1', prefix: 24, mac: '02:52:02:00:20:01' },
+      { id: 'r2-30', name: 'Gi0/0.30', link: 'L-r2sw1', vlan: 30, ip: '192.168.30.1', prefix: 24, mac: '02:52:02:00:30:01' },
       { id: 'r2-a', name: 'Gi0/1', link: 'L-r12a', ip: '10.0.0.2', prefix: 30, mac: '02:52:02:00:00:01' },
       { id: 'r2-b', name: 'Gi0/2', link: 'L-r12b', ip: '10.0.0.6', prefix: 30, mac: '02:52:02:00:00:02' },
     ],
@@ -160,6 +161,7 @@ export function initialNet(): Net {
       hp2: '192.168.10.107',
       hp1: '192.168.20.101',
     },
+    lastLeases: {},
   }
 }
 

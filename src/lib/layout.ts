@@ -1,7 +1,8 @@
 import type { Device, Floor } from '../sim/types.ts'
 
 /** Tinggi lantai di tampilan 3D. */
-export const FLOOR_Y: Record<Floor, number> = { l1: 0, l2: 7, net: 3.5 }
+// Internet melayang di atas dan di luar gedung, bukan di antara lantai.
+export const FLOOR_Y: Record<Floor, number> = { l1: 0, l2: 7, net: 11 }
 
 export interface P3 {
   x: number
@@ -30,3 +31,19 @@ export const FLOOR_NAME: Record<Floor, string> = { l1: 'Lantai 1', l2: 'Lantai 2
 
 /** Batas lantai (koordinat x,z) untuk gambar pelat lantai. */
 export const FLOOR_BOUNDS = { minX: -12.5, maxX: 12.5, minZ: -7.5, maxZ: 7 }
+
+/**
+ * Geser sejajar untuk link cadangan supaya tidak menumpuk di atas link utama
+ * yang menghubungkan pasangan perangkat yang sama.
+ */
+export const BACKUP_OFFSET = 0.85
+
+/** Vektor tegak lurus (satuan) pada bidang datar untuk garis a ke b. */
+export function sideOf(ax: number, az: number, bx: number, bz: number) {
+  const dx = bx - ax
+  const dz = bz - az
+  const len = Math.hypot(dx, dz)
+  // Link tegak (misalnya antar-lantai di titik yang sama): geser ke arah x.
+  if (len < 0.01) return { x: 1, z: 0 }
+  return { x: -dz / len, z: dx / len }
+}
