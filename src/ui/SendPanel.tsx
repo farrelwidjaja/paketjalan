@@ -304,6 +304,25 @@ export function SendPanel() {
                         Perbaiki otomatis
                       </button>
                     )}
+                    {trip.fail.code === 'acl-guest' && (
+                      <div className="actions">
+                        <button
+                          className="btn primary"
+                          onClick={() => {
+                            st.setForm({ dst: 'internet' })
+                            st.setFocus(null)
+                            sendMain(trip.src, 'internet', trip.kind)
+                            if (!useApp.getState().prefs.followPacket) cmd({ type: 'look', ids: [trip.src, 'internet'] })
+                            else cmd({ type: 'stopFollow' })
+                          }}
+                        >
+                          Kirim ke Internet saja
+                        </button>
+                        <button className="btn" onClick={() => st.select('r2')}>
+                          Lihat aturan di Router Inti
+                        </button>
+                      </div>
+                    )}
                   </>
                 )
               )}

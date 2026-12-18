@@ -1118,7 +1118,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
           'acl-guest',
           'Diblokir aturan isolasi tamu',
           `${r.name} punya aturan (ACL) yang menolak paket dari VLAN 20 Tamu ke jaringan Staf dan Server. Seperti satpam yang mengizinkan tamu ke lobi dan keluar gedung, tapi tidak ke ruang kerja.`,
-          'Ini disengaja demi keamanan. Tamu tetap bisa ke Internet.',
+          'Aturan ini disengaja demi keamanan, jadi jangan dibuka. Tamu tetap boleh ke Internet: tekan Kirim ke Internet saja untuk mencobanya. Kalau tamu butuh file kantor, staf yang mengirimkannya.',
           r.id,
           undefined,
           false,
@@ -1157,7 +1157,8 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
     const nextHop = route.type === 'C' ? pos.hdr.dstIp : route.via!
     const egress = route.iface
     const egressLink = net.links[egress.link]
-    let hdr: Header = { ...pos.hdr, ttl, nat: undefined }
+    // Ke WAN, MAC tujuan sudah diketahui (router ISP), jadi amplop baru langsung dipakai di langkah rute dan NAT.
+    let hdr: Header = egressLink.medium === 'wan' ? { ...pos.hdr, ttl, nat: undefined, srcMac: egress.mac, dstMac: '02:49:53:50:00:01' } : { ...pos.hdr, ttl, nat: undefined }
     const routeTxt =
       route.type === 'C'
         ? `jaringan ${route.net}/${route.prefix} terhubung langsung di port ${egress.name}`
