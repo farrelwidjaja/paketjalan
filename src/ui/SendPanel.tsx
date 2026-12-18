@@ -241,7 +241,7 @@ export function SendPanel() {
               {trip.ok ? (
                 <>
                   <p>
-                    {trip.hops} lompatan router, sekitar {Math.max(1, Math.round(trip.ms))} ms (waktu simulasi).
+                    {trip.hops} lompatan antarperangkat, melewati {trip.routers.length} router, sekitar {Math.max(1, Math.round(trip.ms))} ms (waktu simulasi).
                     {trip.natUsed && ' Paket melewati NAT di Router Utama.'}
                     {trip.usedBackup && ' Paket memakai jalur cadangan.'}
                   </p>

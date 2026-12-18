@@ -590,6 +590,8 @@ interface Ctx {
   dry: boolean
   nat?: { inside: string; outside: string }
   now: number
+  /** MAC yang dipelajari switch selama perjalanan ini direncanakan. */
+  learned?: Record<string, Record<string, string>>
 }
 
 interface Pos {
@@ -675,11 +677,13 @@ function pushL2(
     if (isBridge(td)) {
       seg.learn = [{ sw: to, mac: hdr.srcMac, port: portOf(l, to) }]
     }
+    const learned = (ctx.learned ||= {})
+    const plannedPort = learned[to]?.[hdr.dstMac]
     leg.segs.push(seg)
     leg.ms += mediumMs(l) + 0.02
     if (isBridge(td) && i < path.links.length - 1) {
       const outL = net.links[path.links[i + 1]]
-      const known = rt.mac[to]?.[hdr.dstMac]
+      const known = rt.mac[to]?.[hdr.dstMac] ?? (plannedPort ? { port: plannedPort } : undefined)
       const tag = outL.trunk ? `, diberi tag VLAN ${vlan} karena keluar lewat trunk` : ''
       if (td.type === 'ap') {
         const fromD = net.devices[from]
@@ -709,20 +713,25 @@ function pushL2(
         })
       }
     }
+    if (isBridge(td)) (learned[to] ||= {})[hdr.srcMac] = portOf(l, to)
   }
 }
 
 /** Langkah ARP (sekali per pasangan, sesudahnya tersimpan di cache). */
-function arpStep(ctx: Ctx, leg: Leg, who: string, ip: string, owner: Owner, vlan?: number) {
+function arpStep(ctx: Ctx, leg: Leg, who: string, ip: string, owner: Owner, vlan: number | undefined, askerIp: string) {
   const c = (ctx.rt.arp[who] ||= new Set())
   if (c.has(ip)) return
-  if (!ctx.dry) c.add(ip)
+  if (!ctx.dry) {
+    c.add(ip)
+    // Penerima permintaan ARP ikut mencatat IP dan MAC si penanya.
+    ;(ctx.rt.arp[owner.dev] ||= new Set()).add(askerIp)
+  }
   leg.steps.push({
     kind: 'arp',
     device: who,
     at: leg.segs.length,
     title: 'ARP: mencari MAC dari sebuah IP',
-    text: `${nm(ctx.net, who)} berteriak ke ${vlan !== undefined ? `seluruh VLAN ${vlan}` : 'link itu'} (broadcast ARP): "Siapa pemilik ${ip}?" ${nm(ctx.net, owner.dev)} menjawab "Saya, MAC saya ${owner.mac}". Jawaban ini disimpan di cache ARP supaya tidak perlu bertanya lagi.`,
+    text: `${nm(ctx.net, who)} berteriak ke ${vlan !== undefined ? `seluruh VLAN ${vlan}` : 'link itu'} (broadcast ARP): "Siapa pemilik ${ip}?" ${nm(ctx.net, owner.dev)} menjawab "Saya, MAC saya ${owner.mac}". Jawaban ini disimpan di cache ARP supaya tidak perlu bertanya lagi, dan ${nm(ctx.net, owner.dev)} juga mencatat alamat si penanya.`,
   })
 }
 
@@ -904,7 +913,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
       return done(explainUnreachable(ctx, fd.id, null, vlan, nextHop, same ? 'tujuan' : 'gateway'), fd.id)
     }
     if (stormHit(net, found.path)) return done(stormFail(net))
-    arpStep(ctx, leg, fd.id, nextHop, found.owner!, vlan)
+    arpStep(ctx, leg, fd.id, nextHop, found.owner!, vlan, c.ip)
     const hdr: Header = { ...hdr0, dstMac: found.owner!.mac }
     pushL2(ctx, leg, found.path, hdr, vlan)
     pos = { dev: found.owner!.dev, hdr, inLink: found.path.links[found.path.links.length - 1], inVlan: vlan }
@@ -1077,7 +1086,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
       return done(explainUnreachable(ctx, r.id, egress.link, vlan, nextHop, route.type === 'C' ? 'tujuan' : 'next'), r.id)
     }
     if (stormHit(net, found.path)) return done(stormFail(net))
-    arpStep(ctx, leg, r.id, nextHop, found.owner!, vlan)
+    arpStep(ctx, leg, r.id, nextHop, found.owner!, vlan, egress.ip)
     hdr = { ...hdr, srcMac: egress.mac, dstMac: found.owner!.mac }
     pushL2(ctx, leg, found.path, hdr, vlan)
     pos = { dev: found.owner!.dev, hdr, inLink: found.path.links[found.path.links.length - 1], inVlan: vlan }

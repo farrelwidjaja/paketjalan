@@ -122,6 +122,7 @@ const startBase = savedBase && savedBase.devices && savedBase.links ? savedBase 
 
 export const RT = newRuntime()
 
+const EMPTY_LOG: LogState = { trip: null, shown: 0, running: false, paused: false, selectedStep: null }
 let toastId = 1
 
 export const useApp = create<AppState>((set, get) => ({
@@ -139,7 +140,7 @@ export const useApp = create<AppState>((set, get) => ({
   helpOpen: false,
   aboutOpen: false,
   form: { src: 'pc1', dst: 'srv', kind: 'ping' },
-  log: { trip: null, shown: 0, running: false, paused: false, selectedStep: null },
+  log: EMPTY_LOG,
   missions: { done: load<Record<string, boolean>>('misi', {}), active: null, hint: 0, flags: {}, justDone: null },
   tour: { active: false, index: 0, paused: false },
   toasts: [],
@@ -176,7 +177,7 @@ export const useApp = create<AppState>((set, get) => ({
   restoreAll: () => {
     const { net, base } = get()
     restoreNormal(net, base)
-    set((s) => ({ rev: s.rev + 1 }))
+    set((s) => ({ rev: s.rev + 1, log: s.log.running ? s.log : EMPTY_LOG }))
   },
   resetTopology: () => {
     const fresh = initialNet()
@@ -210,6 +211,7 @@ export const useApp = create<AppState>((set, get) => ({
     m.start?.(net)
     set((s) => ({
       rev: s.rev + 1,
+      log: s.log.running ? s.log : EMPTY_LOG,
       missions: { ...s.missions, active: id, hint: 0, flags: {}, justDone: null },
       form: m.suggest ? { ...s.form, ...m.suggest } : s.form,
     }))

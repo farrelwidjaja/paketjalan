@@ -147,5 +147,17 @@ for (const sc of SCENARIOS) {
   const n4 = cloneNet(base); MISSIONS[3].start!(n4)
   ok(trip(n4, 'pc5', 'srv', 'ping').fail?.code === 'wrong-subnet', 'misi 4 awal: salah subnet')
 }
+// Pembelajaran MAC dan ARP di dalam satu perjalanan
+{
+  const n = cloneNet(base)
+  const rtx = newRuntime()
+  const t = trip(n, 'pc1', 'internet', 'web', rtx)
+  const sw = t.legs.flatMap((l) => l.steps).filter((s) => s.kind === 'switch')
+  ok(sw[0].text.includes('belum mengenal'), 'switch pertama kali flooding')
+  ok(sw[sw.length - 1].text.includes('melihat MAC tujuan'), 'switch sudah kenal MAC di langkah terakhir')
+  const arps = t.legs.flatMap((l) => l.steps).filter((s) => s.kind === 'arp').map((s) => s.device + ':' + s.text.match(/pemilik ([\d.]+)/)![1])
+  ok(new Set(arps).size === arps.length, 'tidak ada ARP yang diulang')
+  ok(!arps.some((a) => a.startsWith('r2:192.168.10.')), 'router tidak perlu ARP ke PC yang sudah bertanya')
+}
 console.log(`\n${pass} lulus, ${failN} gagal`)
 process.exit(failN ? 1 : 0)

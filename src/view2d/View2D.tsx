@@ -104,7 +104,7 @@ export function View2D() {
         const d = st.net.devices[c.id]
         if (!d) return
         const p = pos2(d)
-        const w = Math.min(vb.current.w, st.isMobile ? 14 : 22)
+        const w = st.isMobile ? 16 : 24
         // Geser sedikit agar perangkat tidak tertutup panel.
         const h = (w * H) / W
         const shiftX = !st.isMobile && W > 900 ? w * 0.12 : 0
@@ -134,7 +134,7 @@ export function View2D() {
         if (!ps.length) return
         const xs = ps.map((p) => p.x)
         const ys = ps.map((p) => p.y)
-        const w = clampW(Math.max(Math.max(...xs) - Math.min(...xs) + 8, ((Math.max(...ys) - Math.min(...ys) + 8) * W) / H))
+        const w = clampW(Math.max(st.isMobile ? 16 : 24, Math.max(...xs) - Math.min(...xs) + 8, ((Math.max(...ys) - Math.min(...ys) + 8) * W) / H))
         follow.current = null
         const t = { cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2, w }
         if (rm) vb.current = t

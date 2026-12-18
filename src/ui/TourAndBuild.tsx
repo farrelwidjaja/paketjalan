@@ -129,8 +129,8 @@ function randomMac(net: Net) {
 
 function freeSpot(net: Net, floor: Floor) {
   const others = Object.values(net.devices).filter((d) => d.floor === floor)
-  for (let z = 6; z >= FLOOR_BOUNDS.minZ + 1; z -= 1.5) {
-    for (let x = FLOOR_BOUNDS.minX + 1.5; x <= FLOOR_BOUNDS.maxX - 1.5; x += 1.5) {
+  for (let z = 6; z >= FLOOR_BOUNDS.minZ + 2; z -= 1.5) {
+    for (let x = FLOOR_BOUNDS.minX + 2.5; x <= FLOOR_BOUNDS.maxX - 2.5; x += 1.5) {
       if (others.every((o) => Math.hypot(o.x - x, o.z - z) > 2.6)) return { x, z }
     }
   }
@@ -144,7 +144,9 @@ function freeServerIp(net: Net) {
 }
 
 function makeDevice(net: Net, type: DeviceType, floor: Floor): Device {
-  const n = Object.values(net.devices).filter((d) => d.type === type).length + 1
+  const names = new Set(Object.values(net.devices).map((d) => d.name))
+  let n = Object.values(net.devices).filter((d) => d.type === type && d.custom).length + 1
+  while (names.has(`${TYPE_LABEL[type]} Baru ${n}`)) n++
   const id = `${type}-${Date.now().toString(36)}`
   const p = freeSpot(net, floor)
   const base: Device = { id, name: `${TYPE_LABEL[type]} Baru ${n}`, type, floor, x: p.x, z: p.z, mac: randomMac(net), online: true, prefix: 24, custom: true }

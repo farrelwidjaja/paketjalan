@@ -284,7 +284,7 @@ function Ports({ d, net, building }: { d: Device; net: Net; building: boolean })
                     }, { base: building })
                     st.toast(`Link ${d.name} ↔ ${o?.name} ${l.up ? 'diputus' : 'disambung lagi'}.`, l.up ? 'warn' : 'ok')
                   }}
-                  aria-label={`${l.up ? 'Putus' : 'Sambung'} link ${d.name} ke ${o?.name ?? ''}`}
+                  aria-label={`${l.up ? 'Putus' : 'Sambung'} link ${portOf(l, d.id)} ${d.name} ke ${o?.name ?? ''}`}
                 >
                   {l.up ? <IconUnlink size={15} /> : <IconLink size={15} />} {l.up ? 'Putus' : 'Sambung'}
                 </button>
@@ -344,7 +344,7 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
                       {r.via ?? 'langsung'}
                       <div className="muted small">{r.iface.name}</div>
                     </td>
-                    <td className="mono">{r.cost}</td>
+                    <td className="mono">{r.type === 'S' ? '–' : r.cost}</td>
                   </tr>
                 ))}
               </tbody>
@@ -352,7 +352,7 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
           </div>
         )}
         <p className="muted small">
-          C = jaringan yang tersambung langsung. O = rute hasil OSPF. O*E2 = rute default yang dibagikan lewat OSPF. S = rute statis buatan admin. 0.0.0.0/0 artinya "semua tujuan lain".
+          C = jaringan yang tersambung langsung. O = rute hasil OSPF. O*E2 = rute default yang dibagikan lewat OSPF. S = rute statis buatan admin (tanpa cost OSPF). 0.0.0.0/0 artinya "semua tujuan lain".
         </p>
       </section>
       {ospfLinks.length > 0 && (

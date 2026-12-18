@@ -10,6 +10,7 @@ import { cmd } from '../lib/bus.ts'
 import { save, load } from '../lib/persist.ts'
 import { PACKET_COLOR } from '../lib/colors.ts'
 import type { PacketKind } from '../sim/types.ts'
+import { KIND_LABEL } from '../sim/engine.ts'
 
 function trySend(src: string, dst: string, kind: PacketKind) {
   const st = useApp.getState()
@@ -97,9 +98,12 @@ export function FaultPanel() {
                     <div className="tries">
                       <span className="muted small">Coba buktikan:</span>
                       {s.tries.map((t, i) => (
-                        <button key={i} className="btn small" onClick={() => trySend(t.src, t.dst, t.kind)}>
-                          <IconSend size={14} /> {t.note}
-                        </button>
+                        <div key={i} className="try-row">
+                          <button className="btn small" onClick={() => trySend(t.src, t.dst, t.kind)}>
+                            <IconSend size={14} /> {KIND_LABEL[t.kind]} dari {net.devices[t.src]?.name ?? t.src} ke {net.devices[t.dst]?.name ?? t.dst}
+                          </button>
+                          <span className="muted small">Perkiraan hasil: {t.note.charAt(0).toLowerCase() + t.note.slice(1)}</span>
+                        </div>
                       ))}
                     </div>
                   )}

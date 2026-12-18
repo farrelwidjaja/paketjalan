@@ -1110,9 +1110,14 @@ tbody tr:hover {
 }
 .tries {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.try-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 .legend ul {
   list-style: none;

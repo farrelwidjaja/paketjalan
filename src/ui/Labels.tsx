@@ -3,7 +3,7 @@ import { useApp } from '../state/store.ts'
 import { projector } from '../lib/projector.ts'
 import { deviceIssue } from '../lib/status.ts'
 import { hostCfg, isEndHost } from '../sim/engine.ts'
-import { openDevice } from '../lib/pick.ts'
+import { openDevice, pickDevice } from '../lib/pick.ts'
 import { IconAlert } from './icons.tsx'
 import type { Device } from '../sim/types.ts'
 
@@ -70,7 +70,8 @@ export function Labels() {
         }
         const pr = prio(id)
         const mustShow = pr <= 3
-        if (!p.visible || (!st.prefs.labels && pr > 2)) {
+        const off = p.x < -p.r || p.x > W + p.r || p.y < 56 - p.r || p.y > H + p.r
+        if (!p.visible || (off && pr > 1) || (!st.prefs.labels && pr > 2)) {
           setHidden(id, el, s)
           continue
         }
@@ -169,7 +170,9 @@ export function Labels() {
             aria-label={`Lihat ${d.name}${issue ? `, ${issue}` : ''}`}
             onClick={(e) => {
               e.stopPropagation()
-              openDevice(d.id)
+              const st = useApp.getState()
+              if (st.panel === 'build' && st.build.mode === 'connect') pickDevice(d.id, 'mouse')
+              else openDevice(d.id)
             }}
             onPointerEnter={() => useApp.getState().setHovered(d.id)}
             onPointerLeave={() => useApp.getState().hovered === d.id && useApp.getState().setHovered(null)}
