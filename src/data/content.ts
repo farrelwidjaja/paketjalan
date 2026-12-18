@@ -57,6 +57,14 @@ export interface Concept {
   look: string[]
   link?: string
   trip?: { src: string; dst: string; kind: PacketKind }
+  /** Kosongkan tabel yang dipelajari dulu agar langkah awal (misalnya ARP) terlihat. */
+  fresh?: boolean
+  /** Perangkat yang dibuka detailnya setelah tombol ditekan. */
+  select?: string
+  /** Buka jendela Tabel jaringan setelah tombol ditekan. */
+  tables?: boolean
+  /** Latihan singkat dengan jawaban yang bisa dibuka. */
+  exercise?: { q: string; a: string }
   note: string
 }
 
@@ -68,7 +76,7 @@ export const CONCEPTS: Concept[] = [
     analogy: 'Seperti alamat rumah lengkap: nama jalan menunjukkan kawasan (jaringan), nomor rumah menunjukkan rumahnya (perangkat).',
     look: ['pc1', 'srv'],
     trip: { src: 'pc1', dst: 'srv', kind: 'ping' },
-    note: 'Lihat header paket: IP asal 192.168.10.101 dan IP tujuan 192.168.30.10 tidak berubah dari awal sampai akhir.',
+    note: 'Lihat header paket: selama paket tetap di dalam jaringan kantor, IP asal 192.168.10.101 dan IP tujuan 192.168.30.10 tetap sama di setiap lompatan. Yang berganti hanya MAC. IP asal baru berubah kalau paket keluar ke Internet, karena NAT di Router Utama menggantinya dengan IP publik.',
   },
   {
     id: 'mac',
@@ -103,7 +111,7 @@ export const CONCEPTS: Concept[] = [
     analogy: 'Seperti buku kontak di HP: kita ingat nama, tetapi telepon butuh nomornya.',
     look: ['pc4', 'srv', 'internet'],
     trip: { src: 'pc4', dst: 'internet', kind: 'web' },
-    note: 'Paket ungu adalah pertanyaan DNS. Setelah jawabannya datang, barulah halaman diminta.',
+    note: 'Paket bertanda DNS adalah pertanyaan nama. Server Kantor meneruskan pertanyaan ke DNS di Internet, lalu menyimpan jawabannya selama 5 menit. Setelah jawabannya datang, barulah koneksi ke situs dibuka.',
   },
   {
     id: 'vlan',
@@ -136,20 +144,106 @@ export const CONCEPTS: Concept[] = [
   {
     id: 'public',
     title: 'IP Publik vs Privat',
-    text: 'IP privat (10.x, 172.16–31.x, 192.168.x) hanya berlaku di dalam jaringan lokal dan tidak diteruskan di Internet. IP publik unik di seluruh Internet. Kantor ini punya satu IP publik: 203.0.113.2.',
+    text: 'IP privat (10.x, 172.16–31.x, 192.168.x) hanya berlaku di dalam jaringan lokal dan tidak diteruskan di Internet. IP publik unik di seluruh Internet. Kantor ini punya satu IP publik: 203.0.113.2. Alamat 203.0.113.x dan nama www.example.com di simulasi ini adalah alamat contoh yang memang disediakan untuk dokumentasi, jadi tidak menunjuk ke kantor sungguhan.',
     analogy: 'IP privat seperti nomor kamar kos, IP publik seperti alamat jalan kosnya. Orang luar hanya tahu alamat jalannya.',
     look: ['r1', 'internet'],
     trip: { src: 'pc5', dst: 'internet', kind: 'web' },
-    note: 'Lihat header di langkah NAT: IP asal berubah dari 192.168.10.x menjadi 203.0.113.2.',
+    note: 'Lihat header di langkah NAT: IP asal berubah dari 192.168.10.x menjadi 203.0.113.2, dan port asal ikut diganti.',
   },
   {
     id: 'nat',
     title: 'NAT',
-    text: 'Router Utama mengganti IP privat pengirim menjadi IP publik saat paket keluar ke Internet, mencatatnya di tabel NAT, lalu mengembalikannya saat balasan datang.',
+    text: 'Router Utama mengganti IP privat pengirim menjadi IP publik saat paket keluar ke Internet, lalu mengembalikannya saat balasan datang. Karena semua perangkat kantor berbagi satu IP publik, router juga mengganti port asal (PAT, Port Address Translation). Setiap pasangan IP privat dan port dicatat di tabel NAT dengan port publik yang berbeda, sehingga balasan selalu kembali ke perangkat yang benar.',
     analogy: 'Seperti satpam kos yang mengirim surat atas nama alamat kos, lalu mengantar balasannya ke kamar yang benar.',
     look: ['r1', 'internet'],
     trip: { src: 'hp2', dst: 'internet', kind: 'web' },
-    note: 'Setelah paket selesai, buka detail Router Utama dan lihat tabel NAT-nya.',
+    note: 'Setelah paket selesai, tekan Tabel jaringan di panel Kirim paket dan lihat baris NAT: IP dan port privat di kiri, IP publik dan port pengganti di kanan.',
+  },
+  {
+    id: 'arp-icmp',
+    title: 'ARP dan ICMP',
+    text: 'Sebelum mengirim ke IP di jaringan yang sama, perangkat harus tahu MAC tujuannya. ARP bertanya ke semua perangkat ("siapa pemilik 192.168.10.20?"), lalu pemiliknya menjawab langsung. ICMP adalah protokol yang dipakai ping: echo request dikirim, echo reply kembali.',
+    analogy: 'ARP seperti berteriak di lorong menanyakan siapa yang bernama Budi, lalu Budi menjawab dari pintunya. Ping seperti mengetuk pintu dan menunggu ada yang menyahut.',
+    look: ['pc1', 'prn'],
+    trip: { src: 'pc1', dst: 'prn', kind: 'ping' },
+    fresh: true,
+    note: 'Cache ARP dikosongkan dulu, jadi langkah pertama adalah ARP request ke semua perangkat lalu ARP reply. Kirim sekali lagi: ARP tidak muncul karena MAC sudah tersimpan di cache.',
+  },
+  {
+    id: 'ports',
+    title: 'Port TCP dan UDP, HTTP dan HTTPS',
+    text: 'Port menunjukkan aplikasi tujuan di dalam satu perangkat. TCP memastikan data sampai dan berurutan (dibuka dengan jabat tangan tiga langkah), UDP lebih ringan tanpa jaminan. DNS memakai UDP port 53. HTTP memakai TCP port 80 tanpa enkripsi, HTTPS memakai TCP port 443 dengan enkripsi TLS.',
+    analogy: 'IP adalah alamat gedung, port adalah nomor loket. HTTP seperti kartu pos yang bisa dibaca siapa saja, HTTPS seperti surat dalam amplop tersegel.',
+    look: ['pc4', 'internet'],
+    trip: { src: 'pc4', dst: 'internet', kind: 'web' },
+    note: 'Urutan langkahnya: DNS (UDP 53), jabat tangan TCP (SYN, SYN-ACK, ACK), jabat tangan TLS, lalu permintaan HTTPS ke port 443. Klik langkah di log untuk melihat port di header.',
+  },
+  {
+    id: 'gateway',
+    title: 'Gateway dan Rute Default',
+    text: 'Gateway adalah router terdekat yang dipakai saat tujuan berada di luar jaringan sendiri. Di VLAN Staf, gatewaynya 192.168.10.1 milik Router Inti. Router sendiri memakai rute default 0.0.0.0/0 untuk semua tujuan yang tidak ada di tabelnya.',
+    analogy: 'Seperti satpam di gerbang kompleks. Surat untuk tetangga diantar sendiri, surat ke luar kompleks dititipkan ke satpam.',
+    look: ['pc2', 'r2', 'r1'],
+    trip: { src: 'pc2', dst: 'internet', kind: 'ping' },
+    note: 'PC Keuangan melihat tujuannya di luar 192.168.10.0/24, jadi paket dikirim ke MAC gateway. Router Inti lalu memakai rute default ke Router Utama.',
+  },
+  {
+    id: 'firewall',
+    title: 'Firewall dan ACL',
+    text: 'ACL adalah daftar aturan sederhana di router: izinkan atau tolak berdasarkan alamat dan port. Firewall lebih lengkap: mengingat koneksi yang sedang berjalan (stateful), bisa memeriksa isi lalu lintas, dan mencatat percobaan yang mencurigakan. Kantor di simulasi ini hanya punya ACL, belum punya firewall.',
+    analogy: 'ACL seperti daftar nama di pos satpam: boleh masuk atau tidak. Firewall seperti tim keamanan yang juga memeriksa tas dan mencatat siapa yang mondar-mandir.',
+    look: ['hp1', 'r2', 'srv'],
+    trip: { src: 'hp1', dst: 'srv', kind: 'web' },
+    note: 'ACL di Router Inti menolak lalu lintas dari VLAN Tamu ke VLAN Server, jadi percobaan ini memang gagal. Detail Router Inti menjelaskan aturan ini di bagian catatan desain.',
+  },
+  {
+    id: 'wifi',
+    title: 'Asosiasi Wi-Fi dan Roaming',
+    text: 'HP bergabung ke Wi-Fi dalam dua tahap: asosiasi ke SSID di access point, lalu meminta IP lewat DHCP. AP menaruh tiap SSID di VLAN-nya sendiri: SSID Kantor ke VLAN 10, SSID Tamu ke VLAN 20. Roaming terjadi saat HP pindah ke AP lain dengan SSID yang sama tanpa ganti IP.',
+    analogy: 'Asosiasi seperti menunjukkan kartu tamu di meja depan. Roaming seperti berpindah ruangan di gedung yang sama dengan kartu yang sama.',
+    look: ['hp2', 'ap'],
+    select: 'hp2',
+    note: 'Kantor ini hanya punya satu access point, jadi roaming belum bisa diperagakan. Detail HP Staf menunjukkan SSID, VLAN, dan IP yang didapatnya.',
+  },
+  {
+    id: 'stp',
+    title: 'STP (Spanning Tree)',
+    text: 'Dua switch yang tersambung lewat dua kabel bisa membuat frame berputar tanpa henti. STP memilih satu jalur aktif dan memblokir jalur lain. Kalau jalur aktif putus, jalur yang diblokir dibuka otomatis.',
+    analogy: 'Seperti menutup salah satu dari dua pintu penghubung agar orang tidak berputar-putar, tetapi pintu itu dibuka lagi kalau pintu utama rusak.',
+    look: ['sw1', 'sw2'],
+    link: 'L-sw12b',
+    select: 'sw2',
+    note: 'Link cadangan antar-switch sedang diblokir STP. Coba skenario Loop dan badai broadcast di Mode Gangguan untuk melihat apa yang terjadi tanpa STP.',
+  },
+  {
+    id: 'ipv6',
+    title: 'IPv6',
+    text: 'IPv6 memakai alamat 128 bit yang ditulis dalam heksadesimal, misalnya 2001:db8::10. Alamatnya sangat banyak, jadi setiap perangkat bisa punya alamat publik sendiri tanpa NAT. Perangkat juga bisa membuat alamatnya sendiri (SLAAC). Simulasi ini hanya memakai IPv4.',
+    analogy: 'IPv4 seperti nomor telepon pendek yang mulai habis, IPv6 seperti nomor yang sangat panjang sehingga semua orang kebagian.',
+    look: ['r1', 'internet'],
+    note: 'Alamat 2001:db8:: adalah awalan IPv6 khusus dokumentasi. Banyak jaringan kini menjalankan IPv4 dan IPv6 sekaligus (dual stack).',
+  },
+  {
+    id: 'subnet',
+    title: 'Latihan Subnetting',
+    text: 'Subnetting membagi satu jaringan menjadi beberapa jaringan kecil. Ukurannya ditentukan prefix: /24 berisi 256 alamat, /26 berisi 64 alamat. Dua alamat di tiap subnet tidak boleh dipakai perangkat: alamat jaringan (pertama) dan alamat broadcast (terakhir).',
+    analogy: 'Seperti membagi satu lantai kantor menjadi beberapa ruangan dengan sekat. Setiap ruangan punya pintu (alamat jaringan) dan pengeras suara (broadcast) sendiri.',
+    look: ['pc1'],
+    select: 'pc1',
+    exercise: {
+      q: 'PC Resepsionis memakai 192.168.10.101/24. Apa alamat jaringan dan broadcast-nya, dan berapa perangkat yang bisa dipakai? Kalau jaringan ini dipecah menjadi /26, ada berapa subnet?',
+      a: 'Alamat jaringan 192.168.10.0, broadcast 192.168.10.255, dan 254 alamat bisa dipakai perangkat. Jika dipecah menjadi /26, ada 4 subnet (192.168.10.0, .64, .128, dan .192) dengan 62 alamat perangkat di tiap subnet. PC Resepsionis berada di subnet 192.168.10.64/26.',
+    },
+    note: 'Detail PC Resepsionis menunjukkan IP dan subnet mask-nya. Coba hitung dulu sebelum membuka jawaban.',
+  },
+  {
+    id: 'tables',
+    title: 'Tabel yang Tersimpan',
+    text: 'Perangkat jaringan mengingat apa yang sudah dipelajari: switch menyimpan tabel MAC (MAC mana di port mana), perangkat menyimpan cache ARP (IP ke MAC), router menyimpan tabel NAT, dan server DNS menyimpan cache nama. Isinya dipakai lagi sampai kedaluwarsa, sehingga paket berikutnya lebih cepat.',
+    analogy: 'Seperti buku catatan satpam: tamu yang sudah dikenal tidak perlu ditanya ulang sampai catatannya dibersihkan.',
+    look: ['sw1', 'r1'],
+    tables: true,
+    note: 'Tabel jaringan menampilkan isi tabel MAC, cache ARP, tabel NAT, dan cache DNS. Kalau masih kosong, kirim satu paket dulu. Isinya dikosongkan saat topologi direset.',
   },
 ]
 

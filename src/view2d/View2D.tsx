@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useApp } from '../state/store.ts'
-import { pos2, FLOOR2D_OFFSET, FLOOR_BOUNDS } from '../lib/layout.ts'
-import { projector, pickAt } from '../lib/projector.ts'
+import { pos2, FLOOR2D_OFFSET, FLOOR_BOUNDS, BACKUP_OFFSET, sideOf } from '../lib/layout.ts'
+import { projector, pickAt, setProjector, clearProjector } from '../lib/projector.ts'
 import { onCmd, reducedMotion } from '../lib/bus.ts'
 import { pickDevice } from '../lib/pick.ts'
 import { visibleCenterOffset } from '../lib/occlusion.ts'
@@ -11,51 +11,44 @@ import { DEVICE_PATHS } from '../ui/icons.tsx'
 import { linkStates, deviceIssue } from '../lib/status.ts'
 import { linkVlan } from '../sim/engine.ts'
 import { VLANS } from '../sim/topology.ts'
-import type { Device, Net } from '../sim/types.ts'
-
-const R_MAJOR = 1.05
-const R_MINOR = 0.82
-const MAJOR = new Set(['internet', 'router', 'switch', 'server', 'ap'])
 const TRAIL = 4
-
-export function devR(d: Device) {
-  return MAJOR.has(d.type) ? R_MAJOR : R_MINOR
-}
-
-interface VB {
-  cx: number
-  cy: number
-  w: number
-}
-
-function fitAll(net: Net, W: number, H: number, mobile: boolean): VB {
-  let minX = Infinity
-  let maxX = -Infinity
-  let minY = Infinity
-  let maxY = -Infinity
-  for (const d of Object.values(net.devices)) {
-    const p = pos2(d)
-    minX = Math.min(minX, p.x)
-    maxX = Math.max(maxX, p.x)
-    minY = Math.min(minY, p.y)
-    maxY = Math.max(maxY, p.y)
-  }
-  minX -= 2.5
-  maxX += 2.5
-  minY -= 2.5
-  maxY += 3
-  // Sisakan ruang untuk bilah atas dan bawah.
-  const usableH = H - (mobile ? 150 : 140)
-  const w = Math.max(maxX - minX, ((maxY - minY) * W) / Math.max(200, usableH))
-  const cy = (minY + maxY) / 2 + ((mobile ? 20 : 10) / H) * ((w * H) / W)
-  return { cx: (minX + maxX) / 2, cy, w }
-}
+import { devR, fitAll, type VB } from '../lib/fit2d.ts'
 
 /** Pusat viewBox supaya titik p tampil di tengah area yang tidak tertutup panel. */
 function centerOn(p: { x: number; y: number }, w: number, W: number, H: number) {
   const { dx, dy } = visibleCenterOffset(W, H)
   const k = w / W
   return { cx: p.x - dx * k, cy: p.y - dy * k }
+}
+
+/** Titik garis link di peta 2D; link cadangan digeser sejajar dengan tekukan. */
+export function link2d(pa: { x: number; y: number }, pb: { x: number; y: number }, backup: boolean) {
+  const sd = sideOf(pa.x, pa.y, pb.x, pb.y)
+  const side = { x: sd.x, y: sd.z }
+  if (!backup) return { pts: [pa, pb], mid: { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 }, side }
+  const o = { x: side.x * BACKUP_OFFSET, y: side.y * BACKUP_OFFSET }
+  const at = (t: number) => ({ x: pa.x + (pb.x - pa.x) * t + o.x, y: pa.y + (pb.y - pa.y) * t + o.y })
+  return { pts: [pa, at(0.2), at(0.8), pb], mid: at(0.5), side }
+}
+
+function along(pts: { x: number; y: number }[], t: number) {
+  if (pts.length === 2) return { x: pts[0].x + (pts[1].x - pts[0].x) * t, y: pts[0].y + (pts[1].y - pts[0].y) * t }
+  const lens: number[] = []
+  let total = 0
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    lens.push(l)
+    total += l
+  }
+  let d = t * total
+  for (let i = 0; i < lens.length; i++) {
+    if (d <= lens[i] || i === lens.length - 1) {
+      const k = lens[i] ? Math.min(1, d / lens[i]) : 0
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * k, y: pts[i].y + (pts[i + 1].y - pts[i].y) * k }
+    }
+    d -= lens[i]
+  }
+  return pts[pts.length - 1]
 }
 
 export function View2D() {
@@ -68,7 +61,7 @@ export function View2D() {
   const focus = useApp((s) => s.focus)
   const svgRef = useRef<SVGSVGElement>(null)
   const pktRef = useRef<SVGGElement>(null)
-  const linkRefs = useRef<Record<string, SVGLineElement | null>>({})
+  const linkRefs = useRef<Record<string, SVGPolylineElement | null>>({})
   const vb = useRef<VB>({ cx: 0, cy: 0, w: 40 })
   const target = useRef<VB | null>(null)
   const follow = useRef<string | null>(null)
@@ -94,13 +87,13 @@ export function View2D() {
       const h = (v.w * H) / W
       return { x: v.cx - v.w / 2 + (sx / W) * v.w, y: v.cy - h / 2 + (sy / H) * h }
     }
-    projector.project = (id) => {
+    const projToken = setProjector((id) => {
       const d = useApp.getState().net.devices[id]
       if (!d) return null
       const p = pos2(d)
       const s = toScreen(p.x, p.y)
       return { x: s.x, y: s.y, r: devR(d) * s.k, depth: 0, visible: true }
-    }
+    })
 
     const clampW = (w: number) => Math.min(70, Math.max(6, w))
     const off = onCmd((c) => {
@@ -310,15 +303,18 @@ export function View2D() {
         const a = net.devices[vis.from]
         const b = net.devices[vis.to]
         if (!a || !b) continue
-        const pa = pos2(a)
-        const pb = pos2(b)
+        const lk = net.links[vis.link]
+        // Hitung jalur dengan urutan ujung link yang tetap, lalu balik bila paket berjalan ke arah sebaliknya.
+        const rev = lk && lk.a !== vis.from
+        const path = rev ? link2d(pos2(b), pos2(a), lk.role === 'cadangan').pts.slice().reverse() : link2d(pos2(a), pos2(b), lk?.role === 'cadangan').pts
         for (let j = 0; j <= TRAIL; j++) {
           const tt = vis.t - j * 0.06
           if (tt < 0) break
           const c = dots[n++]
           if (!c) break
-          c.setAttribute('cx', String(pa.x + (pb.x - pa.x) * tt))
-          c.setAttribute('cy', String(pa.y + (pb.y - pa.y) * tt))
+          const q = along(path, tt)
+          c.setAttribute('cx', String(q.x))
+          c.setAttribute('cy', String(q.y))
           c.setAttribute('r', String((j === 0 ? 0.32 : 0.24 - j * 0.04) * vis.size))
           c.setAttribute('fill', vis.color)
           c.setAttribute('opacity', String(vis.alpha * (j === 0 ? 1 : 0.55 - j * 0.1)))
@@ -351,7 +347,7 @@ export function View2D() {
       svg.removeEventListener('wheel', onWheel)
       svg.removeEventListener('pointerleave', onLeave)
       g.replaceChildren()
-      if (projector.project) projector.project = null
+      clearProjector(projToken)
     }
   }, [])
 
@@ -399,20 +395,27 @@ export function View2D() {
             if (s === 'blocked') color = C.warn
             if (s === 'storm') color = C.down
             const focused = focus?.link === l.id
+            const backup = l.role === 'cadangan'
+            if (backup && s !== 'down' && s !== 'blocked' && s !== 'storm' && s !== 'dead') color = C.backup
+            const g = link2d(pa, pb, backup)
             return (
-              <line
-                key={l.id}
-                ref={(el) => {
-                  linkRefs.current[l.id] = el
-                }}
-                x1={pa.x}
-                y1={pa.y}
-                x2={pb.x}
-                y2={pb.y}
-                className={`lk m-${l.medium} s-${s}${focused ? ' focus' : ''}`}
-                stroke={color}
-                strokeDasharray={l.medium === 'wifi' ? '0.35 0.3' : s === 'down' ? '0.6 0.4' : s === 'blocked' ? '0.25 0.35' : undefined}
-              />
+              <g key={l.id}>
+                <polyline
+                  ref={(el) => {
+                    linkRefs.current[l.id] = el
+                  }}
+                  points={g.pts.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  className={`lk m-${l.medium} s-${s}${focused ? ' focus' : ''}`}
+                  stroke={color}
+                  strokeDasharray={backup ? '0.45 0.3' : l.medium === 'wifi' ? '0.35 0.3' : s === 'down' ? '0.6 0.4' : s === 'blocked' ? '0.25 0.35' : undefined}
+                />
+                {backup && (
+                  <text className="link-tag2d" x={g.mid.x} y={g.mid.y + (g.side.y >= 0 ? 0.75 : -0.45)} textAnchor="middle">
+                    Cadangan
+                  </text>
+                )}
+              </g>
             )
           })}
         </g>

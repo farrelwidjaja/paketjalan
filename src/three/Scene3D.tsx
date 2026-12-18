@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, Line, PerformanceMonitor } from '@react-three/drei'
+import { OrbitControls, Line, PerformanceMonitor, Html, ContactShadows } from '@react-three/drei'
 import { EffectComposer, Bloom } from '@react-three/postprocessing'
 import * as THREE from 'three'
 import type { OrbitControls as OrbitImpl } from 'three-stdlib'
 import { useApp } from '../state/store.ts'
-import { FLOOR_Y, FLOOR_BOUNDS } from '../lib/layout.ts'
-import { DeviceModel, MODEL_H, MODEL_R } from './Models.tsx'
-import { projector, pickAt } from '../lib/projector.ts'
+import { FLOOR_Y, FLOOR_BOUNDS, BACKUP_OFFSET, sideOf } from '../lib/layout.ts'
+import { DeviceModel, MODEL_R } from './Models.tsx'
+import { center3 } from '../lib/dims.ts'
+import { visibleCenterOffset } from '../lib/occlusion.ts'
+import { homeCamera, HOME_TARGET } from '../lib/home3d.ts'
+import { projector, pickAt, setProjector, clearProjector } from '../lib/projector.ts'
 import { onCmd, reducedMotion } from '../lib/bus.ts'
 import { pickDevice } from '../lib/pick.ts'
 import { visuals, MAX_VISUALS, player, linkLoadLevel } from '../anim/player.ts'
@@ -21,7 +24,8 @@ export function baseOf(d: Device) {
   return new THREE.Vector3(d.x, FLOOR_Y[d.floor] + 0.06, d.z)
 }
 export function centerOf(d: Device) {
-  return new THREE.Vector3(d.x, FLOOR_Y[d.floor] + 0.06 + MODEL_H[d.type], d.z)
+  const c = center3(d)
+  return new THREE.Vector3(c.x, c.y, c.z)
 }
 
 /* ---------------------------- Lantai ---------------------------- */
@@ -44,7 +48,15 @@ function Floors() {
         <group key={f} position={[0, FLOOR_Y[f], 0]}>
           <mesh position={[(b.minX + b.maxX) / 2, -0.06, (b.minZ + b.maxZ) / 2]}>
             <boxGeometry args={[w, 0.1, h]} />
-            <meshStandardMaterial color={f === 'l1' ? '#141317' : '#16151A'} roughness={0.9} metalness={0.05} transparent opacity={f === 'l2' ? 0.82 : 1} />
+            {/* Lantai 2 dibuat seperti kaca gelap agar perangkat lantai 1 tetap terlihat dari atas. */}
+            <meshStandardMaterial
+              color={f === 'l1' ? '#141317' : '#1A1920'}
+              roughness={0.9}
+              metalness={0.05}
+              transparent={f === 'l2'}
+              opacity={f === 'l2' ? 0.38 : 1}
+              depthWrite={f === 'l1'}
+            />
           </mesh>
           <lineSegments geometry={grid} position={[0, 0.005, 0]}>
             <lineBasicMaterial color="#2A2830" transparent opacity={0.55} />
@@ -122,17 +134,35 @@ function Devices() {
 
 /* ---------------------------- Link ---------------------------- */
 
-function linkPoints(net: Net, a: Device, b: Device): THREE.Vector3[] {
+function linkPoints(net: Net, a: Device, b: Device, linkId?: string): THREE.Vector3[] {
   const pa = centerOf(a)
   const pb = centerOf(b)
+  const l = linkId ? net.links[linkId] : undefined
+  // Pakai urutan ujung link yang tetap agar garis cadangan selalu di sisi yang sama.
+  if (l && l.a !== a.id && l.a === b.id) return linkPoints(net, b, a, linkId).reverse()
+  let pts: THREE.Vector3[]
   if (a.floor !== b.floor && a.floor !== 'net' && b.floor !== 'net') {
     // Kabel antar-lantai: turun naik lewat jalur tegak.
     const mid1 = new THREE.Vector3(pa.x, (pa.y + pb.y) / 2, pa.z)
     const mid2 = new THREE.Vector3(pb.x, (pa.y + pb.y) / 2, pb.z)
-    return [pa, mid1, mid2, pb]
+    pts = [pa, mid1, mid2, pb]
+  } else pts = [pa, pb]
+  if (l?.role === 'cadangan') {
+    // Link cadangan digambar sejajar di samping link utama, dengan tekukan.
+    const s = sideOf(pa.x, pa.z, pb.x, pb.z)
+    const o = new THREE.Vector3(s.x * BACKUP_OFFSET, -0.12, s.z * BACKUP_OFFSET)
+    if (pts.length === 2) {
+      const m1 = new THREE.Vector3().lerpVectors(pa, pb, 0.2).add(o)
+      const m2 = new THREE.Vector3().lerpVectors(pa, pb, 0.8).add(o)
+      pts = [pa, m1, m2, pb]
+    } else pts = [pa, pts[1].clone().add(o), pts[2].clone().add(o), pb]
   }
-  void net
-  return [pa, pb]
+  return pts
+}
+
+/** Titik tengah link cadangan, tempat tanda "Cadangan". */
+function midOf(pts: THREE.Vector3[]) {
+  return pointOnPolyline(pts, 0.5)
 }
 
 function LinkLine({ id, pts, color, dashed, width, faded }: { id: string; pts: THREE.Vector3[]; color: string; dashed: boolean; width: number; faded: boolean }) {
@@ -183,16 +213,25 @@ function Links() {
         if (s === 'blocked') color = C.warn
         if (s === 'dead') color = '#5A5650'
         const focused = focus?.link === l.id
+        const backup = l.role === 'cadangan'
+        if (backup && s !== 'down' && s !== 'blocked' && s !== 'storm' && s !== 'dead') color = C.backup
+        const pts = linkPoints(net, a, b, l.id)
         return (
-          <LinkLine
-            key={l.id}
-            id={l.id}
-            pts={linkPoints(net, a, b)}
-            color={focused ? C.orange : color}
-            dashed={l.medium === 'wifi' || s === 'down' || s === 'blocked'}
-            width={focused ? 4 : l.trunk || l.medium === 'wan' ? 2.6 : 1.8}
-            faded={s === 'dead'}
-          />
+          <group key={l.id}>
+            <LinkLine
+              id={l.id}
+              pts={pts}
+              color={focused ? C.orange : color}
+              dashed={backup || l.medium === 'wifi' || s === 'down' || s === 'blocked'}
+              width={focused ? 4 : l.trunk || l.medium === 'wan' ? 2.6 : 1.8}
+              faded={s === 'dead'}
+            />
+            {backup && (
+              <Html position={midOf(pts)} center zIndexRange={[5, 0]} style={{ pointerEvents: 'none' }}>
+                <span className="link-tag">Cadangan</span>
+              </Html>
+            )}
+          </group>
         )
       })}
     </>
@@ -220,7 +259,7 @@ function Packets() {
       const a = net.devices[v.from]
       const b = net.devices[v.to]
       if (!a || !b) continue
-      const pts = linkPoints(net, a, b)
+      const pts = linkPoints(net, a, b, v.link)
       const at = (tt: number) => pointOnPolyline(pts, tt)
       const p = at(v.t)
       col.set(v.color).multiplyScalar(v.main ? 2.2 : 1.4 * v.alpha)
@@ -282,9 +321,6 @@ function pointOnPolyline(pts: THREE.Vector3[], t: number) {
 
 /* ---------------------------- Kamera ---------------------------- */
 
-const HOME_TARGET = new THREE.Vector3(-1.5, 3, 0)
-const HOME_POS = new THREE.Vector3(13, 24, 31)
-const HOME_POS_MOBILE = new THREE.Vector3(10, 34, 44)
 
 function ease(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
@@ -299,18 +335,27 @@ function CameraRig() {
   const zoomTarget = useRef<number | null>(null)
   const lastFollowPos = useRef<THREE.Vector3 | null>(null)
 
-  const panelShift = (dev: THREE.Vector3) => {
-    const st = useApp.getState()
-    const out = dev.clone()
-    if (st.isMobile) out.y -= 2.2
-    else if (size.width > 900 && st.selected) {
-      const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
-      out.addScaledVector(right, 2.6)
-    }
-    return out
+  /**
+   * Geser titik pandang supaya titik `dev` tampil di tengah bagian peta yang
+   * tidak tertutup panel atau dok, bukan di tengah layar.
+   */
+  const panelShift = (dev: THREE.Vector3, dist?: number) => {
+    const { dx, dy } = visibleCenterOffset(size.width, size.height)
+    if (!dx && !dy) return dev.clone()
+    const c = ctrl.current
+    const d = dist ?? (c ? camera.position.distanceTo(c.target) : 20)
+    const fov = ((camera as THREE.PerspectiveCamera).fov * Math.PI) / 180
+    const k = (2 * d * Math.tan(fov / 2)) / size.height
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1)
+    return dev.clone().addScaledVector(right, -dx * k).addScaledVector(up, dy * k)
   }
 
-  const homePos = () => (useApp.getState().isMobile || size.width < 700 ? HOME_POS_MOBILE : HOME_POS)
+  // Kamera awal dihitung dari ukuran layar supaya seluruh jaringan selalu muat.
+  const homePos = () => {
+    const st = useApp.getState()
+    return homeCamera(st.net, size.width, size.height, st.isMobile || size.width < 700).pos
+  }
 
   useEffect(() => {
     camera.position.copy(homePos())
@@ -336,11 +381,11 @@ function CameraRig() {
         const d = st.net.devices[cm.id]
         if (!d) return
         const dev = centerOf(d)
-        const t1 = panelShift(dev)
         const dir = camera.position.clone().sub(c.target).normalize()
         if (dir.y < 0.35) dir.y = 0.35
         dir.normalize()
         const dist = st.isMobile ? 14 : d.type === 'internet' ? 13 : 10.5
+        const t1 = panelShift(dev, dist)
         const p1 = t1.clone().addScaledVector(dir, dist)
         follow.current = cm.follow ? cm.id : null
         lastFollowPos.current = dev
@@ -372,7 +417,7 @@ function CameraRig() {
   // Proyeksi untuk label dan pemilihan perangkat.
   useEffect(() => {
     const v = new THREE.Vector3()
-    projector.project = (id) => {
+    const projToken = setProjector((id) => {
       const d = useApp.getState().net.devices[id]
       if (!d) return null
       const c = centerOf(d)
@@ -382,10 +427,8 @@ function CameraRig() {
       const fov = ((camera as THREE.PerspectiveCamera).fov * Math.PI) / 180
       const r = (MODEL_R[d.type] * size.height) / (2 * dist * Math.tan(fov / 2))
       return { x: ((v.x + 1) / 2) * size.width, y: ((1 - v.y) / 2) * size.height, r, depth: dist, visible }
-    }
-    return () => {
-      projector.project = null
-    }
+    })
+    return () => clearProjector(projToken)
   }, [camera, size.width, size.height])
 
   // Klik, ketuk, dan arahkan kursor.
@@ -484,7 +527,7 @@ function CameraRig() {
         const v = player.main
         const a = st.net.devices[v.from]
         const b = st.net.devices[v.to]
-        if (a && b) goal = pointOnPolyline(linkPoints(st.net, a, b), v.t)
+        if (a && b) goal = panelShift(pointOnPolyline(linkPoints(st.net, a, b, v.link), v.t))
       } else if (follow.current && st.net.devices[follow.current]) {
         goal = panelShift(centerOf(st.net.devices[follow.current]))
       }
@@ -518,7 +561,7 @@ function CameraRig() {
       enableDamping
       dampingFactor={0.09}
       minDistance={5}
-      maxDistance={80}
+      maxDistance={110}
       maxPolarAngle={Math.PI * 0.47}
       rotateSpeed={0.7}
       zoomSpeed={0.8}
@@ -558,6 +601,8 @@ function Quality() {
 export default function Scene3D() {
   const q = useApp((s) => s.prefs.quality)
   const eff = useApp((s) => s.effQuality)
+  // Bayangan kontak dihitung sekali dan dihitung ulang saat topologi berubah.
+  const rev = useApp((s) => s.rev)
   const level = q === 'auto' ? eff : q
   const dpr: [number, number] = level === 'low' ? [1, 1] : level === 'mid' ? [1, 1.5] : [1, 2]
   return (
@@ -573,12 +618,28 @@ export default function Scene3D() {
       }}
     >
       <Quality />
-      <fog attach="fog" args={['#0A0A0B', 55, 140]} />
-      <hemisphereLight args={['#F7F3EC', '#1A1310', 0.55]} />
-      <ambientLight intensity={0.25} />
-      <directionalLight position={[12, 30, 18]} intensity={1.6} color="#FFF4E6" />
-      <directionalLight position={[-20, 12, -10]} intensity={0.35} color="#8FB8D9" />
+      <fog attach="fog" args={['#0A0A0B', 60, 150]} />
+      <hemisphereLight args={['#F7F3EC', '#1A1310', 0.7]} />
+      <ambientLight intensity={0.3} />
+      {/* Cahaya utama, cahaya isi, dan cahaya tepi dari belakang agar siluet perangkat terbaca. */}
+      <directionalLight position={[12, 30, 18]} intensity={1.7} color="#FFF4E6" />
+      <directionalLight position={[-20, 12, -10]} intensity={0.45} color="#8FB8D9" />
+      <directionalLight position={[-6, 10, -30]} intensity={1.1} color="#FF9E45" />
+      <directionalLight position={[22, 8, -24]} intensity={0.6} color="#BFD9F0" />
       <Floors />
+      {level !== 'low' &&
+        (['l1', 'l2'] as const).map((f) => (
+          <ContactShadows
+            key={`${f}-${rev}`}
+            position={[(FLOOR_BOUNDS.minX + FLOOR_BOUNDS.maxX) / 2, FLOOR_Y[f] + 0.02, (FLOOR_BOUNDS.minZ + FLOOR_BOUNDS.maxZ) / 2]}
+            scale={[FLOOR_BOUNDS.maxX - FLOOR_BOUNDS.minX, FLOOR_BOUNDS.maxZ - FLOOR_BOUNDS.minZ]}
+            resolution={level === 'high' ? 512 : 256}
+            opacity={f === 'l1' ? 0.55 : 0.4}
+            blur={2.2}
+            far={2.5}
+            frames={1}
+          />
+        ))}
       <Devices />
       <Links />
       <Packets />

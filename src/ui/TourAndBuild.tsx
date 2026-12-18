@@ -284,6 +284,15 @@ export function BuildPanel() {
   return (
     <Sheet side="left" label="Mode bangun" title="Mode bangun" icon={<IconBuild size={20} />} onClose={() => st.set({ panel: null })}>
       <p className="muted">Tambah perangkat, geser posisinya, dan sambungkan dengan kabel. Perubahan disimpan otomatis di browser ini.</p>
+      <div className="alert info build-limits">
+        <strong>Batas mode bangun</strong>
+        <ul className="plain">
+          <li>PC, laptop, printer, dan server disambung ke switch. HP disambung ke access point lewat Wi-Fi.</li>
+          <li>Router baru belum bisa ditambahkan, dan sambungan baru ke router atau Internet belum didukung.</li>
+          <li>Perangkat baru memakai VLAN yang sudah ada. Router Inti memberi IP lewat DHCP di VLAN 10 dan 20.</li>
+          <li>Kabel antar-switch baru selalu trunk, dan loop yang terbentuk diatur oleh STP seperti biasa.</li>
+        </ul>
+      </div>
       <div className="seg" role="radiogroup" aria-label="Alat">
         <button role="radio" aria-checked={build.mode === 'move'} className={build.mode === 'move' ? 'on' : ''} onClick={() => st.setBuild({ mode: 'move', connectFrom: null })}>
           Pilih dan geser
@@ -299,9 +308,16 @@ export function BuildPanel() {
             ? `Sekarang klik perangkat yang akan disambungkan ke ${fromDev.name}.`
             : 'Klik perangkat pertama, lalu perangkat kedua untuk memasang kabel.'}
       </p>
-      {fromDev && (
-        <button className="btn small ghost" onClick={() => st.setBuild({ connectFrom: null })}>
-          Batal menyambung
+      {build.mode === 'connect' && (
+        <button
+          className="btn small ghost"
+          onClick={() => {
+            // Melepas alat Sambung kabel sepenuhnya, bukan hanya membatalkan perangkat pertama.
+            st.setBuild({ connectFrom: null, mode: 'move' })
+            st.setFocus(null)
+          }}
+        >
+          {fromDev ? 'Batal menyambung' : 'Selesai menyambung'}
         </button>
       )}
       <section>
@@ -321,9 +337,6 @@ export function BuildPanel() {
             </button>
           ))}
         </div>
-        <p className="muted small">
-          Disederhanakan: perangkat akhir disambung ke switch, HP ke access point, dan router baru belum bisa ditambahkan. Router Inti melayani DHCP untuk semua perangkat baru di VLAN 10 dan 20.
-        </p>
       </section>
       <section>
         <h3>Simpan dan bagikan</h3>
@@ -351,7 +364,7 @@ export function BuildPanel() {
             <IconUndo size={16} /> Kembalikan topologi awal
           </button>
         ) : (
-          <div className="alert warn">
+          <div className="alert warn" ref={(el) => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })}>
             <p>Semua perangkat dan kabel buatanmu akan dihapus. Lanjutkan?</p>
             <div className="actions">
               <button

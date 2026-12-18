@@ -11,8 +11,34 @@ export interface Proj {
 
 export const projector = {
   project: null as null | ((id: string) => Proj | null),
+  /** Token tampilan yang sedang memegang proyeksi. */
+  owner: 0,
   /** Dinaikkan setiap kali kamera atau posisi berubah. */
   version: 0,
+}
+
+let nextToken = 1
+
+/** Pasang proyeksi milik sebuah tampilan; kembalikan token pemiliknya. */
+export function setProjector(fn: (id: string) => Proj | null) {
+  const token = nextToken++
+  projector.owner = token
+  projector.project = fn
+  projector.version++
+  return token
+}
+
+/**
+ * Lepas proyeksi hanya kalau masih milik tampilan yang sama. Tampilan 3D
+ * dibongkar sedikit terlambat; tanpa pemeriksaan ini, pembongkaran itu
+ * menghapus proyeksi tampilan 2D yang baru dipasang sehingga label tertinggal
+ * di posisi lama.
+ */
+export function clearProjector(token: number) {
+  if (projector.owner !== token) return
+  projector.owner = 0
+  projector.project = null
+  projector.version++
 }
 
 /** Cari perangkat terdekat dari titik layar. */

@@ -8,20 +8,38 @@ import type { Device, Failure, Header, Leg, Link, Net, PacketKind, RouterIf, Seg
 
 export interface NatEntry {
   inside: string
+  insidePort?: number
   outside: string
+  outsidePort?: number
   proto: string
   dest: string
+  destPort?: number
   t: number
 }
 
 export interface Runtime {
+  /** Tabel MAC tiap switch/AP: MAC -> port. */
   mac: Record<string, Record<string, { port: string; t: number }>>
-  arp: Record<string, Set<string>>
+  /** Cache ARP tiap perangkat: IP -> MAC. */
+  arp: Record<string, Record<string, { mac: string; t: number }>>
+  /** Tabel NAT/PAT di router yang punya link WAN. */
   nat: NatEntry[]
+  /** Cache DNS di server DNS kantor: nama -> IP. */
+  dns: Record<string, { ip: string; t: number }>
+  /** Penghitung untuk port sementara dan port hasil PAT. */
+  port: number
 }
 
 export function newRuntime(): Runtime {
-  return { mac: {}, arp: {}, nat: [] }
+  return { mac: {}, arp: {}, nat: [], dns: {}, port: 0 }
+}
+
+/** Kosongkan semua tabel yang dipelajari (tabel MAC, cache ARP, NAT, cache DNS). */
+export function clearRuntime(rt: Runtime) {
+  rt.mac = {}
+  rt.arp = {}
+  rt.nat = []
+  rt.dns = {}
 }
 
 export function applyLearn(rt: Runtime, seg: Seg, now: number) {
@@ -91,7 +109,16 @@ export interface HostCfg {
   vlan?: number
 }
 
-function apipaFor(d: Device) {
+/**
+ * Alamat APIPA. Aslinya dipilih acak di 169.254.0.0/16. Simulasi memakai dua angka terakhir
+ * sewa DHCP sebelumnya (mis. .106 menjadi 169.254.10.106) supaya mudah dikenali.
+ */
+function apipaFor(net: Net, d: Device) {
+  const last = net.lastLeases?.[d.id]
+  if (last) {
+    const q = last.split('.')
+    return `169.254.${q[2]}.${q[3]}`
+  }
   const p = d.mac.split(':').map((x) => parseInt(x, 16) || 0)
   const a = 1 + ((p[4] * 7 + p[5] * 13) % 254)
   const b = 1 + ((p[5] * 11 + p[3] * 3) % 254)
@@ -106,7 +133,7 @@ export function hostCfg(net: Net, d: Device): HostCfg {
     if (lease && v && inNet(lease, v.net, v.prefix)) {
       return { ip: lease, prefix: v.prefix, gateway: v.gw, dns: v.dns, mode: 'dhcp', apipa: false, vlan }
     }
-    return { ip: apipaFor(d), prefix: 16, mode: 'dhcp', apipa: true, vlan }
+    return { ip: apipaFor(net, d), prefix: 16, mode: 'dhcp', apipa: true, vlan }
   }
   return {
     ip: d.ip ?? null,
@@ -353,6 +380,10 @@ export interface Route {
   link: string
   /** Router tujuan terakhir untuk rute OSPF. */
   origin?: string
+  /** Rincian cost OSPF: jalan antar-router + port menuju jaringan tujuan. */
+  pathCost?: number
+  destCost?: number
+  destIf?: string
 }
 
 function edgeCost(l: Link) {
@@ -424,7 +455,7 @@ export function routingTable(net: Net, rid: string): Route[] {
       const ex = routes.find((x) => x.net === n && x.prefix === f.prefix)
       if (ex && (ex.type === 'C' || ex.cost <= cost)) continue
       if (ex) routes.splice(routes.indexOf(ex), 1)
-      routes.push({ net: n, prefix: f.prefix, type: 'O', via: hop.via, iface: hop.myIf, cost, link: hop.link.id, origin: other_ })
+      routes.push({ net: n, prefix: f.prefix, type: 'O', via: hop.via, iface: hop.myIf, cost, link: hop.link.id, origin: other_, pathCost: d, destCost: ifCost(net, f), destIf: f.name })
     }
     const owan = o.ifaces?.find((f) => net.links[f.link]?.medium === 'wan')
     if (owan && ifaceUp(net, o, owan) && !routes.some((x) => x.prefix === 0)) {
@@ -479,6 +510,7 @@ export function renewLease(net: Net, id: string): { ok: boolean; ip?: string; wh
   if (!d || d.ipMode !== 'dhcp') return { ok: false }
   const r = dhcpReachable(net, d)
   if (!r.ok) {
+    if (net.leases[id]) (net.lastLeases ||= {})[id] = net.leases[id]
     delete net.leases[id]
     return { ok: false, why: r.why }
   }
@@ -581,18 +613,58 @@ const PROTO: Record<string, { name: string; port?: number }> = {
   chatr: { name: 'TCP 5222 (tanda terkirim)', port: 5222 },
   dns: { name: 'UDP 53 (pertanyaan DNS)', port: 53 },
   dnsr: { name: 'UDP 53 (jawaban DNS)', port: 53 },
+  syn: { name: 'TCP 443 SYN', port: 443 },
+  synack: { name: 'TCP 443 SYN-ACK', port: 443 },
+  ack: { name: 'TCP 443 ACK', port: 443 },
+  tlsch: { name: 'TLS ClientHello (TCP 443)', port: 443 },
+  tlssh: { name: 'TLS ServerHello + sertifikat (TCP 443)', port: 443 },
 }
+
+/** Jenis paket yang merupakan balasan (arah dari server ke klien). */
+const REPLY_KEYS = new Set(['pingr', 'webr', 'filer', 'printr', 'chatr', 'dnsr', 'synack', 'tlssh'])
+
+/** Satu percakapan (aliran): port klien, port layanan, dan pemetaan NAT/PAT bila ada. */
+interface Flow {
+  cport?: number
+  sport?: number
+  nat?: { inside: string; insidePort?: number; outside: string; outsidePort?: number }
+}
+
 
 interface Ctx {
   net: Net
   rt: Runtime
   /** Kalau true: jangan mengubah cache ARP/NAT (uji coba diam-diam). */
   dry: boolean
-  nat?: { inside: string; outside: string }
+  flow?: Flow
   now: number
   /** MAC yang dipelajari switch selama perjalanan ini direncanakan. */
   learned?: Record<string, Record<string, string>>
 }
+
+function nextCounter(ctx: Ctx) {
+  const k = ctx.rt.port
+  if (!ctx.dry) ctx.rt.port = (ctx.rt.port + 1) % 4000
+  return k
+}
+
+/** Mulai percakapan baru: klien memilih port sementara (atau ID untuk ICMP). */
+function newFlow(ctx: Ctx, servicePort: number | undefined, icmp = false): Flow {
+  const k = nextCounter(ctx)
+  return { cport: icmp ? 1 + k : 51000 + k, sport: servicePort }
+}
+
+function flowPorts(ctx: Ctx, protoKey: string, dstIp: string): { sport?: number; dport?: number } {
+  const f = ctx.flow
+  if (!f) return {}
+  if (REPLY_KEYS.has(protoKey)) {
+    const toNat = f.nat && dstIp === f.nat.outside
+    return { sport: f.sport, dport: toNat ? f.nat!.outsidePort : f.cport }
+  }
+  return { sport: f.cport, dport: f.sport }
+}
+
+const portTxt = (ip: string, p?: number) => (p === undefined ? ip : `${ip}:${p}`)
 
 interface Pos {
   dev: string
@@ -666,6 +738,7 @@ function pushL2(
   path: L2Result,
   hdr: Header,
   vlan: number | undefined,
+  ctl?: Seg['ctl'],
 ) {
   const { net, rt } = ctx
   for (let i = 0; i < path.links.length; i++) {
@@ -673,7 +746,9 @@ function pushL2(
     const from = path.devs[i]
     const to = path.devs[i + 1]
     const td = net.devices[to]
-    const seg: Seg = { link: l.id, from, to, hdr: { ...hdr, vlan } }
+    // Tag 802.1Q hanya ada di kabel trunk; di port akses dan Wi-Fi frame tidak bertag.
+    const seg: Seg = { link: l.id, from, to, hdr: { ...hdr, vlan: l.trunk ? vlan : undefined } }
+    if (ctl) seg.ctl = ctl
     if (isBridge(td)) {
       seg.learn = [{ sw: to, mac: hdr.srcMac, port: portOf(l, to) }]
     }
@@ -681,13 +756,22 @@ function pushL2(
     const plannedPort = learned[to]?.[hdr.dstMac]
     leg.segs.push(seg)
     leg.ms += mediumMs(l) + 0.02
-    if (isBridge(td) && i < path.links.length - 1) {
+    if (!ctl && isBridge(td) && i < path.links.length - 1) {
       const outL = net.links[path.links[i + 1]]
+      const next = nm(net, other(outL, to))
       const known = rt.mac[to]?.[hdr.dstMac] ?? (plannedPort ? { port: plannedPort } : undefined)
-      const tag = outL.trunk ? `, diberi tag VLAN ${vlan} karena keluar lewat trunk` : ''
+      const outPort = portOf(outL, to)
+      const tagTxt = outL.trunk
+        ? l.trunk
+          ? ` Frame tetap membawa tag VLAN ${vlan} karena keluar lewat trunk.`
+          : ` Karena port ${outPort} adalah trunk, frame keluar dengan tag 802.1Q VLAN ${vlan}.`
+        : l.trunk
+          ? ` Port ${outPort} adalah port akses, jadi tag VLAN ${vlan} dilepas sebelum frame dikirim.`
+          : ''
       if (td.type === 'ap') {
         const fromD = net.devices[from]
         const wifiIn = l.medium === 'wifi'
+        const ssid = wifiIn ? fromD.ssid : net.devices[other(outL, to)]?.ssid
         leg.steps.push({
           kind: 'ap',
           device: to,
@@ -696,8 +780,8 @@ function pushL2(
           hdr: seg.hdr,
           title: `${td.name} menjembatani Wi-Fi dan kabel`,
           text: wifiIn
-            ? `${td.name} menerima sinyal radio dari ${fromD.name}, mengubahnya jadi frame kabel, lalu menandainya VLAN ${vlan} (SSID ${fromD.ssid}) sebelum dikirim ke ${nm(net, other(outL, to))}.`
-            : `${td.name} menerima frame VLAN ${vlan} dari kabel dan memancarkannya lewat Wi-Fi ke ${nm(net, other(outL, to))}.`,
+            ? `${td.name} menerima sinyal radio dari ${fromD.name} lewat SSID ${ssid}, lalu memetakan SSID itu ke VLAN ${vlan} dan meneruskannya ke ${next}.${outL.trunk ? ` Kabel ke ${next} adalah trunk, jadi frame di kabel itu membawa tag VLAN ${vlan}.` : ''}`
+            : `${td.name} menerima frame VLAN ${vlan} dari kabel, melepas tag VLAN-nya, lalu memancarkannya lewat SSID ${ssid ?? '-'} ke ${next}. Di udara frame tidak membawa tag VLAN.`,
         })
       } else {
         leg.steps.push({
@@ -708,8 +792,8 @@ function pushL2(
           hdr: seg.hdr,
           title: `${td.name} membaca MAC tujuan`,
           text: known
-            ? `${td.name} melihat MAC tujuan ${hdr.dstMac} di tabel MAC-nya (port ${known.port}), lalu meneruskan frame lewat port ${portOf(outL, to)}${tag}. Switch tidak membuka alamat IP.`
-            : `${td.name} belum mengenal MAC ${hdr.dstMac}, jadi frame dikirim ke semua port di VLAN ${vlan} (flooding). Di sini kita ikuti salinan yang menuju port ${portOf(outL, to)}${tag}. Switch juga mencatat MAC pengirim ${hdr.srcMac} di port ${portOf(l, to)}.`,
+            ? `${td.name} menemukan MAC tujuan ${hdr.dstMac} di tabel MAC-nya (port ${known.port}), jadi frame hanya dikirim lewat port ${outPort}.${tagTxt} Switch tidak membuka alamat IP.`
+            : `${td.name} belum mengenal MAC ${hdr.dstMac}, jadi frame dikirim ke semua port di VLAN ${vlan} (flooding). Di sini kita ikuti salinan yang menuju port ${outPort}.${tagTxt} Switch juga mencatat MAC pengirim ${hdr.srcMac} di port ${portOf(l, to)}.`,
         })
       }
     }
@@ -717,21 +801,70 @@ function pushL2(
   }
 }
 
-/** Langkah ARP (sekali per pasangan, sesudahnya tersimpan di cache). */
-function arpStep(ctx: Ctx, leg: Leg, who: string, ip: string, owner: Owner, vlan: number | undefined, askerIp: string) {
-  const c = (ctx.rt.arp[who] ||= new Set())
-  if (c.has(ip)) return
-  if (!ctx.dry) {
-    c.add(ip)
-    // Penerima permintaan ARP ikut mencatat IP dan MAC si penanya.
-    ;(ctx.rt.arp[owner.dev] ||= new Set()).add(askerIp)
+function reversePath(p: L2Result): L2Result {
+  return { links: [...p.links].reverse(), devs: [...p.devs].reverse() }
+}
+
+/**
+ * ARP: bila MAC pemilik `ip` belum ada di cache, dianimasikan permintaan broadcast
+ * lalu jawaban unicast. Sesudahnya tersimpan di cache ARP kedua pihak.
+ */
+function arpStep(
+  ctx: Ctx,
+  leg: Leg,
+  who: string,
+  ip: string,
+  owner: Owner,
+  vlan: number | undefined,
+  askerIp: string,
+  askerMac: string,
+  path: L2Result,
+) {
+  const { net, rt } = ctx
+  const c = (rt.arp[who] ||= {})
+  const hit = c[ip]
+  if (hit && hit.mac === owner.mac) {
+    // Router memakai cache-nya diam-diam; cukup tampilkan untuk perangkat pengirim.
+    if (isRouter(net.devices[who])) return
+    leg.steps.push({
+      kind: 'arp',
+      device: who,
+      at: leg.segs.length,
+      title: 'Cache ARP dipakai',
+      text: `${nm(net, who)} sudah menyimpan pasangan ${ip} = ${owner.mac} di cache ARP-nya, jadi tidak perlu bertanya lagi dan frame langsung dikirim.`,
+    })
+    return
   }
+  const where = vlan !== undefined ? `seluruh VLAN ${vlan}` : 'semua perangkat di link itu'
   leg.steps.push({
     kind: 'arp',
     device: who,
     at: leg.segs.length,
-    title: 'ARP: mencari MAC dari sebuah IP',
-    text: `${nm(ctx.net, who)} berteriak ke ${vlan !== undefined ? `seluruh VLAN ${vlan}` : 'link itu'} (broadcast ARP): "Siapa pemilik ${ip}?" ${nm(ctx.net, owner.dev)} menjawab "Saya, MAC saya ${owner.mac}". Jawaban ini disimpan di cache ARP supaya tidak perlu bertanya lagi, dan ${nm(ctx.net, owner.dev)} juga mencatat alamat si penanya.`,
+    title: `ARP request: siapa pemilik ${ip}?`,
+    hdr: { srcIp: askerIp, dstIp: ip, srcMac: askerMac, dstMac: 'ff:ff:ff:ff:ff:ff', ttl: 0, proto: 'ARP request' },
+    text: `${nm(net, who)} belum tahu MAC milik ${ip}. Ia mengirim ARP request sebagai broadcast (MAC tujuan ff:ff:ff:ff:ff:ff) ke ${where}. Semua perangkat di sana menerimanya; di sini kita ikuti salinan yang menuju ${nm(net, owner.dev)}.`,
+  })
+  if (ctx.dry) return
+  const reqHdr: Header = { srcIp: askerIp, dstIp: ip, srcMac: askerMac, dstMac: 'ff:ff:ff:ff:ff:ff', ttl: 0, proto: 'ARP request' }
+  pushL2(ctx, leg, path, reqHdr, vlan, 'arp-req')
+  const repHdr: Header = { srcIp: ip, dstIp: askerIp, srcMac: owner.mac, dstMac: askerMac, ttl: 0, proto: 'ARP reply' }
+  leg.steps.push({
+    kind: 'arp',
+    device: owner.dev,
+    at: leg.segs.length,
+    title: `ARP reply: ${nm(net, owner.dev)} menjawab`,
+    hdr: repHdr,
+    text: `${nm(net, owner.dev)} menjawab langsung (unicast) ke ${nm(net, who)}: "Saya pemilik ${ip}, MAC saya ${owner.mac}." ${nm(net, owner.dev)} juga mencatat ${askerIp} = ${askerMac} di cache ARP-nya.`,
+  })
+  pushL2(ctx, leg, reversePath(path), repHdr, vlan, 'arp-rep')
+  c[ip] = { mac: owner.mac, t: ctx.now }
+  ;(rt.arp[owner.dev] ||= {})[askerIp] = { mac: askerMac, t: ctx.now }
+  leg.steps.push({
+    kind: 'arp',
+    device: who,
+    at: leg.segs.length,
+    title: 'MAC tersimpan di cache ARP',
+    text: `${nm(net, who)} menyimpan ${ip} = ${owner.mac} di cache ARP. Pengiriman berikutnya tidak perlu broadcast lagi, dan switch di jalan sudah mencatat MAC kedua pihak di tabel MAC-nya.`,
   })
 }
 
@@ -804,6 +937,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
   const leg: Leg = { label, kind, segs: [], steps: [], ok: false, ms: 0, natUsed: false }
   const fd = net.devices[from]
   const proto = PROTO[protoKey]?.name ?? protoKey
+  const ports = flowPorts(ctx, protoKey, dstIp)
   const done = (f: Failure, device?: string): LegResult => {
     leg.ok = false
     leg.fail = f
@@ -835,14 +969,14 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
     const r = wanL ? net.devices[other(wanL, 'internet')] : undefined
     if (!wanL || !r) return done(fail('no-wan', 'Tidak ada link WAN', 'Internet tidak terhubung ke router mana pun.', '-', 'internet', undefined, false))
     const src = srcOverride ?? INTERNET.web
-    const hdr: Header = { srcIp: src, dstIp, srcMac: '02:49:53:50:00:01', dstMac: r.ifaces?.find((f) => f.link === wanL.id)?.mac ?? '', ttl: 56, proto }
+    const hdr: Header = { srcIp: src, dstIp, srcMac: '02:49:53:50:00:01', dstMac: r.ifaces?.find((f) => f.link === wanL.id)?.mac ?? '', ttl: 56, proto, ...ports }
     leg.steps.push({
       kind: 'start',
       device: 'internet',
       at: 0,
       hdr,
       title: 'Berangkat dari Internet',
-      text: `Paket ${proto} dari ${src} menuju ${dstIp} menyeberangi beberapa router milik penyedia internet. Di simulasi ini perjalanan itu diringkas jadi satu awan, jadi TTL sudah berkurang (contoh: 64 menjadi 56).`,
+      text: `Paket ${proto} dari ${src} menuju ${dstIp} menyeberangi beberapa router milik penyedia internet. Server mengirim dengan TTL 64, lalu setiap router mengurangi TTL satu. Simulasi menganggap paket sudah melewati 8 router di Internet, jadi tiba di Router Utama dengan TTL 56. Bagian Internet ini diringkas jadi satu awan.`,
     })
     if (!wanL.up) return done(fail('link-down', 'Link WAN putus', 'Kabel dari penyedia internet ke Router Utama sedang putus.', 'Sambungkan lagi link WAN.', undefined, wanL.id))
     if (!r.online) return done(fail('device-offline', `${r.name} mati`, `${r.name} sedang mati, jadi paket dari Internet tidak bisa masuk.`, `Nyalakan lagi ${r.name}.`, r.id))
@@ -851,7 +985,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
     pos = { dev: r.id, hdr, inLink: wanL.id }
   } else if (isRouter(fd)) {
     const src = srcOverride ?? srcIpOf(net, fd, dstIp) ?? '0.0.0.0'
-    const hdr: Header = { srcIp: src, dstIp, srcMac: '', dstMac: '', ttl: 65, proto }
+    const hdr: Header = { srcIp: src, dstIp, srcMac: '', dstMac: '', ttl: 65, proto, ...ports }
     leg.steps.push({ kind: 'start', device: fd.id, at: 0, hdr, title: `${fd.name} membuat paket`, text: `${fd.name} membuat paket ${proto} dari ${src} ke ${dstIp}, lalu langsung memeriksa tabel routing-nya.` })
     pos = { dev: fd.id, hdr }
   } else {
@@ -897,7 +1031,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
       }
       nextHop = c.gateway
     }
-    const hdr0: Header = { srcIp: c.ip, dstIp, srcMac: macOfHost(fd), dstMac: '?', ttl: 64, proto }
+    const hdr0: Header = { srcIp: c.ip, dstIp, srcMac: macOfHost(fd), dstMac: '?', ttl: 64, proto, ...ports }
     leg.steps.push({
       kind: 'start',
       device: fd.id,
@@ -913,7 +1047,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
       return done(explainUnreachable(ctx, fd.id, null, vlan, nextHop, same ? 'tujuan' : 'gateway'), fd.id)
     }
     if (stormHit(net, found.path)) return done(stormFail(net))
-    arpStep(ctx, leg, fd.id, nextHop, found.owner!, vlan, c.ip)
+    arpStep(ctx, leg, fd.id, nextHop, found.owner!, vlan, c.ip, macOfHost(fd), found.path)
     const hdr: Header = { ...hdr0, dstMac: found.owner!.mac }
     pushL2(ctx, leg, found.path, hdr, vlan)
     pos = { dev: found.owner!.dev, hdr, inLink: found.path.links[found.path.links.length - 1], inVlan: vlan }
@@ -952,18 +1086,19 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
     }
     if (ownsIp(net, pos.dev, pos.hdr.dstIp)) {
       // NAT masuk: paket balasan untuk IP publik router diterjemahkan ke IP privat.
-      if (isRouter(here) && ctx.nat && pos.hdr.dstIp === ctx.nat.outside && net.services.nat) {
-        const inside = ctx.nat.inside
+      const m = ctx.flow?.nat
+      if (isRouter(here) && m && pos.hdr.dstIp === m.outside && (m.outsidePort === undefined || pos.hdr.dport === m.outsidePort) && net.services.nat) {
         leg.natUsed = true
-        const before = pos.hdr.dstIp
-        pos = { ...pos, hdr: { ...pos.hdr, dstIp: inside, nat: `${before} → ${inside}` } }
+        const before = portTxt(pos.hdr.dstIp, pos.hdr.dport)
+        const after = portTxt(m.inside, m.insidePort)
+        pos = { ...pos, hdr: { ...pos.hdr, dstIp: m.inside, dport: m.insidePort, nat: `${before} → ${after}` } }
         leg.steps.push({
           kind: 'nat',
           device: here.id,
           at: leg.segs.length,
           hdr: pos.hdr,
           title: 'NAT menerjemahkan balik',
-          text: `${here.name} mencocokkan balasan ini dengan catatan di tabel NAT, lalu mengganti IP tujuan publik ${before} kembali menjadi IP privat ${inside}.`,
+          text: `${here.name} mencari ${before} di tabel NAT dan menemukan pasangannya ${after}. IP dan port tujuan diganti kembali ke alamat privat, lalu paket diteruskan ke dalam.`,
         })
         // lanjut ke routing ke dalam
       } else {
@@ -1030,7 +1165,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
           ? `rute default 0.0.0.0/0 ke penyedia internet ${route.via}`
           : route.type === 'O*E2'
             ? `rute default 0.0.0.0/0 yang dipelajari lewat OSPF dari ${nm(net, route.origin!)}, lewat ${route.via}`
-            : `rute OSPF ${route.net}/${route.prefix} lewat ${route.via} (total cost ${route.cost})`
+            : `rute OSPF ${route.net}/${route.prefix} lewat ${route.via} dengan total cost ${route.cost} (${route.pathCost} untuk jalan ke ${nm(net, route.origin!)} + ${route.destCost} untuk port ${route.destIf} menuju jaringan tujuan)`
     const linkInfo = egressLink.role ? ` lewat link ${egressLink.role} (cost OSPF ${edgeCost(egressLink)})` : ''
     leg.steps.push({
       kind: 'route',
@@ -1039,26 +1174,39 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
       at: leg.segs.length,
       hdr,
       title: `${r.name} membaca IP dan memilih rute`,
-      text: `${r.name} membuka amplop Ethernet, membaca IP tujuan ${pos.hdr.dstIp}, dan mengurangi TTL dari ${ttlIn} jadi ${ttl}. Di tabel routing ditemukan ${routeTxt}, jadi paket keluar dari ${egress.name}${linkInfo}.`,
+      text: `${r.name} membuka amplop Ethernet, membaca IP tujuan ${pos.hdr.dstIp}, dan mengurangi TTL dari ${ttlIn} jadi ${ttl}. Di tabel routing ditemukan ${routeTxt}, jadi paket keluar dari ${egress.name}${linkInfo}. Amplop Ethernet baru dibuat: MAC asal menjadi MAC port keluar ${egress.mac}.`,
     })
-    // NAT keluar.
+    // NAT keluar (PAT: IP privat + port sementara menjadi IP publik + port hasil pemetaan).
     if (egressLink.medium === 'wan' && isPrivate(hdr.srcIp)) {
       if (net.services.nat) {
-        const before = hdr.srcIp
-        hdr = { ...hdr, srcIp: egress.ip, nat: `${before} → ${egress.ip}` }
+        const flow = (ctx.flow ||= {})
+        const old = flow.nat && flow.nat.inside === hdr.srcIp && flow.nat.insidePort === hdr.sport ? flow.nat : undefined
+        const m = old ?? {
+          inside: hdr.srcIp,
+          insidePort: hdr.sport,
+          outside: egress.ip,
+          outsidePort: hdr.sport === undefined ? undefined : 62000 + (nextCounter(ctx) % 3000),
+        }
+        const before = portTxt(hdr.srcIp, hdr.sport)
+        const after = portTxt(m.outside, m.outsidePort)
+        hdr = { ...hdr, srcIp: m.outside, sport: m.outsidePort, nat: `${before} → ${after}` }
         leg.natUsed = true
-        ctx.nat = { inside: before, outside: egress.ip }
-        if (!ctx.dry) {
-          ctx.rt.nat.unshift({ inside: before, outside: egress.ip, proto, dest: pos.hdr.dstIp, t: ctx.now })
-          ctx.rt.nat.length = Math.min(ctx.rt.nat.length, 8)
+        if (!old) {
+          flow.nat = m
+          if (!ctx.dry) {
+            ctx.rt.nat.unshift({ inside: m.inside, insidePort: m.insidePort, outside: m.outside, outsidePort: m.outsidePort, proto, dest: pos.hdr.dstIp, destPort: pos.hdr.dport, t: ctx.now })
+            ctx.rt.nat.length = Math.min(ctx.rt.nat.length, 10)
+          }
         }
         leg.steps.push({
           kind: 'nat',
           device: r.id,
           at: leg.segs.length,
           hdr,
-          title: 'NAT: IP privat jadi IP publik',
-          text: `Sebelum keluar ke Internet, ${r.name} mengganti IP asal privat ${before} dengan IP publiknya ${egress.ip}, lalu mencatat pasangan ini di tabel NAT. Ibarat resepsionis yang mengirim surat atas nama alamat kantor, lalu tahu balasannya harus diantar ke meja siapa.`,
+          title: old ? 'NAT memakai catatan yang sama' : 'NAT/PAT: IP privat jadi IP publik',
+          text: old
+            ? `Paket ini bagian dari percakapan yang sama, jadi ${r.name} memakai lagi pasangan di tabel NAT: ${before} keluar sebagai ${after}.`
+            : `Sebelum keluar ke Internet, ${r.name} mengganti alamat asal ${before} (IP privat + ${proto.startsWith('ICMP') ? 'nomor ID ICMP' : 'port sementara'}) menjadi ${after} (IP publik + ${proto.startsWith('ICMP') ? 'ID' : 'port'} hasil pemetaan), lalu mencatat pasangan ini di tabel NAT. Karena port ikut diterjemahkan (PAT), banyak perangkat bisa berbagi satu IP publik. Di dalam jaringan lokal IP-nya tetap sama; yang berubah hanya saat keluar ke Internet dan saat balasan masuk.`,
         })
       }
     }
@@ -1086,7 +1234,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
       return done(explainUnreachable(ctx, r.id, egress.link, vlan, nextHop, route.type === 'C' ? 'tujuan' : 'next'), r.id)
     }
     if (stormHit(net, found.path)) return done(stormFail(net))
-    arpStep(ctx, leg, r.id, nextHop, found.owner!, vlan, egress.ip)
+    arpStep(ctx, leg, r.id, nextHop, found.owner!, vlan, egress.ip, egress.mac, found.path)
     hdr = { ...hdr, srcMac: egress.mac, dstMac: found.owner!.mac }
     pushL2(ctx, leg, found.path, hdr, vlan)
     pos = { dev: found.owner!.dev, hdr, inLink: found.path.links[found.path.links.length - 1], inVlan: vlan }
@@ -1130,8 +1278,8 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
   if (!dstIp) return failTrip(trip, fail('no-ip', 'Tujuan tidak punya IP', `${dd.name} tidak punya alamat IP.`, 'Atur IP tujuan.', dst))
 
   const run = (from: string, ip: string, pk: string, label: string, k: Leg['kind'], srcIp?: string) => {
-    if (!pk.endsWith('r')) ctx.nat = undefined
     const r = planLeg(ctx, from, ip, pk, label, k, srcIp)
+    if (k === 'tcp' || k === 'tls') r.leg.fast = true
     trip.legs.push(r.leg)
     return r
   }
@@ -1139,12 +1287,13 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
   const finish = () => {
     trip.ok = trip.legs.every((l) => l.ok)
     trip.fail = trip.legs.find((l) => !l.ok)?.fail
-    const main = trip.legs.filter((l) => l.kind !== 'dns')
-    const req = main[0]
-    trip.hops = req ? req.segs.length : 0
+    // Jalur utama = arah pertama paket data jenis ini (bukan DNS, jabat tangan, atau ARP).
+    const req = trip.legs.find((l) => l.kind === kind) ?? trip.legs.find((l) => l.kind !== 'dns')
+    const data = req ? req.segs.filter((x) => !x.ctl) : []
+    trip.hops = data.length
     if (req) {
-      const p = [req.segs[0]?.from ?? src]
-      for (const s of req.segs) p.push(s.to)
+      const p = [data[0]?.from ?? src]
+      for (const s of data) p.push(s.to)
       trip.path = p.filter((x, i) => i === 0 || x !== p[i - 1])
     }
     trip.ms = Math.round(trip.legs.reduce((a, l) => a + l.ms, 0) * 10) / 10
@@ -1167,68 +1316,99 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
     const fd = net.devices[from]
     const c = isEndHost(fd) || isBridge(fd) ? hostCfg(net, fd) : null
     const dnsIp = c?.dns ?? DNS_SERVER
+    ctx.flow = newFlow(ctx, 53)
     if (c?.apipa) {
       run(from, dnsIp, 'dns', `Tanya DNS: ${name}`, 'dns')
       return null
     }
     const q = run(from, dnsIp, 'dns', `Tanya DNS: ${name}`, 'dns')
     if (!q.leg.ok) return null
+    const clientFlow = ctx.flow
     const dnsDev = net.devices[q.end!]
+    const failQ = (f: Failure, leg = q.leg, dev = dnsDev.id) => {
+      leg.ok = false
+      leg.fail = f
+      leg.steps.push({ kind: 'fail', at: leg.segs.length, device: dev, title: f.title, text: f.why })
+      return null
+    }
     if (!srvOk(dnsDev, 'dns')) {
-      q.leg.ok = false
-      const f =
+      return failQ(
         dnsDev.type === 'server' && dnsDev.services?.includes('dns')
           ? fail('dns-down', 'Server DNS mati', `Layanan DNS di ${dnsDev.name} sedang mati. Tanpa DNS, nama ${name} tidak bisa diterjemahkan menjadi IP, seperti mau menelepon teman tapi buku kontaknya hilang. Ping ke alamat IP tetap bisa.`, 'Nyalakan lagi layanan DNS.', dnsDev.id)
-          : fail('dns-none', 'Bukan server DNS', `${dnsDev.name} tidak menjalankan layanan DNS.`, 'Periksa alamat DNS di konfigurasi IP.', from)
-      q.leg.fail = f
-      q.leg.steps.push({ kind: 'fail', at: q.leg.segs.length, device: dnsDev.id, title: f.title, text: f.why })
-      return null
+          : fail('dns-none', 'Bukan server DNS', `${dnsDev.name} tidak menjalankan layanan DNS.`, 'Periksa alamat DNS di konfigurasi IP.', from),
+      )
     }
     let ip: string | null = null
     let note = ''
     if (name === INTRANET_NAME) {
       if (dnsDev.type === 'internet') {
-        q.leg.ok = false
-        const f = fail('nxdomain', 'Nama tidak dikenal DNS publik', `${name} adalah nama internal kantor. DNS publik di Internet tidak mengenalnya, jadi jawabannya "nama tidak ditemukan".`, 'Nama internal hanya bisa diterjemahkan oleh server DNS kantor.', from, undefined, false)
-        q.leg.fail = f
-        q.leg.steps.push({ kind: 'fail', at: q.leg.segs.length, device: dnsDev.id, title: f.title, text: f.why })
-        return null
+        return failQ(fail('nxdomain', 'Nama tidak dikenal DNS publik', `${name} adalah nama internal kantor. DNS publik di Internet tidak mengenalnya, jadi jawabannya "nama tidak ditemukan".`, 'Nama internal hanya bisa diterjemahkan oleh server DNS kantor.', from, undefined, false))
       }
       ip = DNS_SERVER
       note = `${dnsDev.name} menemukan ${name} di catatan lokalnya: alamatnya ${ip}.`
+      q.leg.steps.push({ kind: 'dns', device: dnsDev.id, at: q.leg.segs.length, title: `DNS: ${name} = ${ip}`, text: `${note} DNS bekerja seperti buku kontak: kita ingat nama, komputer butuh nomor.` })
     } else {
       ip = INTERNET.web
       if (dnsDev.type === 'server') {
-        // Server DNS kantor bertanya ke DNS publik (tidak dianimasikan).
-        const probe = planLeg({ net, rt, dry: true, now }, dnsDev.id, INTERNET.dns, 'dns', 'probe', 'dns')
-        if (!probe.leg.ok) {
-          q.leg.ok = false
-          const inner = probe.leg.fail!
-          const f = fail('dns-upstream', 'DNS kantor tidak bisa bertanya ke Internet', `${dnsDev.name} tidak tahu alamat ${name}, jadi ia harus bertanya ke DNS publik di Internet. Pertanyaan itu gagal: ${inner.why}`, inner.fix, inner.device, inner.link)
-          q.leg.fail = f
-          q.leg.steps.push({ kind: 'fail', at: q.leg.segs.length, device: dnsDev.id, title: f.title, text: f.why })
-          return null
+        const cached = rt.dns[name]
+        if (cached && now - cached.t < 300_000) {
+          q.leg.steps.push({
+            kind: 'dns',
+            device: dnsDev.id,
+            at: q.leg.segs.length,
+            title: `DNS dari cache: ${name} = ${cached.ip}`,
+            text: `${dnsDev.name} masih menyimpan jawaban untuk ${name} di cache DNS-nya, jadi tidak perlu bertanya lagi ke DNS publik. Cache ini berlaku sampai batas waktunya (TTL DNS) habis atau tabel dikosongkan.`,
+          })
+        } else {
+          // Server DNS kantor meneruskan pertanyaan ke DNS publik di Internet.
+          q.leg.steps.push({
+            kind: 'dns',
+            device: dnsDev.id,
+            at: q.leg.segs.length,
+            title: `${dnsDev.name} tidak tahu ${name}`,
+            text: `${dnsDev.name} hanya tahu nama-nama kantor. Untuk ${name} ia bertanya ke DNS publik ${INTERNET.dns} di Internet, lewat switch, Router Inti, Router Utama (NAT), lalu Internet.`,
+          })
+          ctx.flow = newFlow(ctx, 53)
+          const fq = run(dnsDev.id, INTERNET.dns, 'dns', `DNS kantor bertanya ke DNS publik`, 'dns')
+          if (!fq.leg.ok) {
+            const inner = fq.leg.fail!
+            fq.leg.fail = fail('dns-upstream', 'DNS kantor tidak bisa bertanya ke Internet', `${dnsDev.name} tidak tahu alamat ${name}, jadi ia harus bertanya ke DNS publik di Internet. Pertanyaan itu gagal: ${inner.why}`, inner.fix, inner.device, inner.link)
+            ctx.flow = clientFlow
+            return null
+          }
+          fq.leg.steps.push({ kind: 'dns', device: 'internet', at: fq.leg.segs.length, title: `DNS publik: ${name} = ${ip}`, text: `DNS publik ${INTERNET.dns} menjawab bahwa ${name} beralamat ${ip}.` })
+          const fr = replyFrom(fq.end!, 'dnsr', 'Jawaban DNS publik', 'dns')
+          if (!fr.leg.ok) {
+            ctx.flow = clientFlow
+            return null
+          }
+          arriveStep(fr.leg, dnsDev.id, 'DNS kantor mendapat jawaban', `${dnsDev.name} menerima jawaban ${name} = ${ip} dan menyimpannya di cache DNS supaya pertanyaan berikutnya bisa langsung dijawab.`)
+          if (!ctx.dry) rt.dns[name] = { ip, t: now }
+          ctx.flow = clientFlow
         }
-        note = `${dnsDev.name} meneruskan pertanyaan ke DNS publik ${INTERNET.dns} di Internet (bagian ini tidak dianimasikan), mendapat jawaban ${ip}, lalu menyimpannya sebentar di cache.`
+        note = `${dnsDev.name} menjawab ${from === dnsDev.id ? '' : `${fd.name} `}dengan ${name} = ${ip}.`
       } else {
         note = `Server DNS publik menjawab: ${name} beralamat ${ip}.`
+        q.leg.steps.push({ kind: 'dns', device: dnsDev.id, at: q.leg.segs.length, title: `DNS: ${name} = ${ip}`, text: `${note} DNS bekerja seperti buku kontak: kita ingat nama, komputer butuh nomor.` })
       }
     }
-    q.leg.steps.push({ kind: 'dns', device: dnsDev.id, at: q.leg.segs.length, title: `DNS: ${name} = ${ip}`, text: `${note} DNS bekerja seperti buku kontak: kita ingat nama, komputer butuh nomor.` })
-    const back = run(q.end!, ctx.nat ? ctx.nat.outside : (c?.ip ?? ''), 'dnsr', 'Jawaban DNS', 'dns', dnsDev.type === 'internet' ? INTERNET.dns : undefined)
+    const back = run(q.end!, ctx.flow?.nat ? ctx.flow.nat.outside : (c?.ip ?? ''), 'dnsr', 'Jawaban DNS', 'dns', dnsDev.type === 'internet' ? INTERNET.dns : undefined)
     if (!back.leg.ok) return null
+    if (dnsDev.type === 'server' && name !== INTRANET_NAME) back.leg.steps.unshift({ kind: 'dns', device: dnsDev.id, at: 0, title: `DNS: ${name} = ${ip}`, text: `${note} DNS bekerja seperti buku kontak: kita ingat nama, komputer butuh nomor.` })
     return ip
   }
 
-  const replyFrom = (end: string, pk: string, label: string) => {
+  const replyFrom = (end: string, pk: string, label: string, k: Leg['kind'] = 'reply') => {
     const reqLeg = trip.legs[trip.legs.length - 1]
-    const firstHdr = reqLeg.segs[0]?.hdr
-    const back = ctx.nat ? ctx.nat.outside : firstHdr?.srcIp ?? srcIpOf(net, sd, dstIp) ?? ''
-    const srcIp = end === 'internet' ? reqLeg.segs[reqLeg.segs.length - 1]?.hdr.dstIp : undefined
-    return run(end, back, pk, label, 'reply', srcIp)
+    const firstHdr = reqLeg.segs.find((x) => !x.ctl)?.hdr
+    const back = ctx.flow?.nat ? ctx.flow.nat.outside : firstHdr?.srcIp ?? srcIpOf(net, sd, dstIp) ?? ''
+    const dataSegs = reqLeg.segs.filter((x) => !x.ctl)
+    const srcIp = end === 'internet' ? dataSegs[dataSegs.length - 1]?.hdr.dstIp : undefined
+    return run(end, back, pk, label, k, srcIp)
   }
 
   if (kind === 'ping') {
+    ctx.flow = newFlow(ctx, undefined, true)
     const r = run(src, dstIp, 'ping', `Ping ke ${dd.name}`, 'ping')
     if (!r.leg.ok) return finish()
     arriveStep(r.leg, r.end!, `${nm(net, r.end!)} menerima ping`, `${nm(net, r.end!)} menerima ICMP Echo Request dan langsung menyiapkan balasan Echo Reply.`)
@@ -1248,9 +1428,27 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
     const name = dd.type === 'internet' ? INTERNET.webName : INTRANET_NAME
     const ip = resolve(src, name)
     if (!ip) return finish()
-    const r = run(src, ip, 'web', `Buka ${name}`, 'web')
+    // Jabat tangan TCP tiga langkah, lalu jabat tangan TLS singkat, baru permintaan HTTPS.
+    ctx.flow = newFlow(ctx, 443)
+    const syn = run(src, ip, 'syn', 'TCP SYN', 'tcp')
+    if (!syn.leg.ok) return finish()
+    const srvName = syn.end === 'internet' ? `Server ${name}` : nm(net, syn.end!)
+    arriveStep(syn.leg, syn.end!, 'Server menerima SYN', `${srvName} menerima permintaan membuka koneksi TCP ke port 443 dan menyiapkan jawaban SYN-ACK.`)
+    const sa = replyFrom(syn.end!, 'synack', 'TCP SYN-ACK', 'tcp')
+    if (!sa.leg.ok) return finish()
+    arriveStep(sa.leg, src, 'Klien menerima SYN-ACK', `${sd.name} menerima SYN-ACK: server setuju membuka koneksi.`)
+    const ack = run(src, ip, 'ack', 'TCP ACK', 'tcp')
+    if (!ack.leg.ok) return finish()
+    arriveStep(ack.leg, ack.end!, 'Koneksi TCP terbuka', 'Jabat tangan tiga langkah (SYN, SYN-ACK, ACK) selesai. Kedua pihak siap bertukar data dengan urutan yang terjaga.')
+    const ch = run(src, ip, 'tlsch', 'TLS ClientHello', 'tls')
+    if (!ch.leg.ok) return finish()
+    arriveStep(ch.leg, ch.end!, 'Server menerima ClientHello', `${sd.name} mengusulkan cara enkripsi yang ia dukung (TLS ClientHello).`)
+    const sh = replyFrom(ch.end!, 'tlssh', 'TLS ServerHello + sertifikat', 'tls')
+    if (!sh.leg.ok) return finish()
+    arriveStep(sh.leg, src, 'Sertifikat diperiksa', `Server memilih cara enkripsi dan mengirim sertifikat. ${sd.name} memeriksa bahwa sertifikat itu sah untuk ${name}, lalu kedua pihak membuat kunci rahasia bersama. Mulai sekarang isi paket terenkripsi. (Langkah TLS diringkas.)`)
+    const r = run(src, ip, 'web', `HTTPS GET ${name}`, 'web')
     if (!r.leg.ok) return finish()
-    arriveStep(r.leg, r.end!, `${nm(net, r.end!)} menerima permintaan`, `Server menerima permintaan HTTPS di port 443, lalu mengirim balik isi halaman ${name}. Isi paket terenkripsi, jadi router dan switch di tengah jalan tidak bisa membacanya.`)
+    arriveStep(r.leg, r.end!, `${srvName} menerima permintaan`, `Server menerima permintaan HTTPS di port 443, lalu mengirim balik isi halaman ${name}. Isi paket terenkripsi, jadi router dan switch di tengah jalan hanya bisa membaca header-nya.`)
     const b = replyFrom(r.end!, 'webr', 'Halaman dikirim balik')
     if (b.leg.ok) arriveStep(b.leg, src, 'Halaman tampil', `${sd.name} menerima balasan dan menampilkan halaman ${name}.`)
     return finish()
@@ -1265,6 +1463,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
     } else if (!(dd.type === 'pc' || dd.type === 'laptop')) {
       return failTrip(trip, fail('no-service', 'Tujuan tidak menerima file', `${dd.name} tidak punya layanan berbagi file. Kirim file ke Server Kantor, PC/laptop, Printer (untuk dicetak), atau Internet (unggah).`, 'Pilih tujuan lain.', dst, undefined, false), dst)
     }
+    ctx.flow = newFlow(ctx, PROTO[pk].port)
     const r = run(src, dstIp, pk, pk === 'print' ? `Cetak di ${dd.name}` : `Kirim file ke ${dd.name}`, 'file')
     if (!r.leg.ok) return finish()
     arriveStep(
@@ -1273,7 +1472,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
       pk === 'print' ? 'Dokumen diterima printer' : 'File diterima',
       pk === 'print'
         ? `${dd.name} menerima dokumen lewat IPP (port 631) dan mulai mencetak.`
-        : `${nm(net, r.end!)} menerima potongan file. File besar sebenarnya dipecah jadi ribuan paket; di sini kita ikuti satu paket saja.`,
+        : `${nm(net, r.end!)} menerima potongan file. Sebelumnya TCP sudah membuka koneksi lewat jabat tangan tiga langkah (diringkas di sini). File besar sebenarnya dipecah jadi ribuan paket; di sini kita ikuti satu paket saja.`,
     )
     const b = replyFrom(r.end!, pk === 'print' ? 'printr' : 'filer', 'Tanda terima')
     if (b.leg.ok) arriveStep(b.leg, src, 'Tanda terima sampai', `${sd.name} menerima tanda terima (ACK TCP), jadi tahu datanya sampai utuh.`)
@@ -1286,6 +1485,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
   if (!(isEndHost(dd) || dd.type === 'internet') || dd.type === 'printer') {
     return failTrip(trip, fail('no-service', 'Tujuan tidak bisa chat', `${dd.name} tidak menjalankan aplikasi chat. Pilih PC, laptop, HP, server, atau Internet.`, 'Pilih tujuan lain.', dst, undefined, false), dst)
   }
+  ctx.flow = newFlow(ctx, 5222)
   if (direct) {
     const r = run(src, dstIp, 'chat', `Pesan ke ${dd.name}`, 'chat')
     if (!r.leg.ok) return finish()
@@ -1297,6 +1497,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
   const a = run(src, hostCfg(net, relay!).ip!, 'chat', `Pesan ke server chat`, 'chat')
   if (!a.leg.ok) return finish()
   arriveStep(a.leg, relay!.id, 'Server chat menerima pesan', `Aplikasi chat kantor tidak mengirim langsung ke HP/PC tujuan. Pesan dititipkan dulu ke server chat di ${relay!.name}, yang lalu meneruskannya ke ${dd.name}.`)
+  ctx.flow = newFlow(ctx, 5222)
   const b = run(relay!.id, dstIp, 'chat', `Diteruskan ke ${dd.name}`, 'chat')
   if (!b.leg.ok) return finish()
   arriveStep(b.leg, b.end!, 'Pesan diterima', `${dd.name} menerima pesan chat.`)

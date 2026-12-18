@@ -28,6 +28,20 @@ export function Sheet({
   useEffect(() => {
     setCollapsed(false)
   }, [label])
+  // Di HP, tinggi lembar bawah dipakai untuk menaruh kontrol kamera tepat di atasnya.
+  useEffect(() => {
+    const el = ref.current
+    if (!mobile || !el) return
+    const root = document.documentElement
+    const put = () => root.style.setProperty('--sheet-h', `${Math.round(el.getBoundingClientRect().height)}px`)
+    put()
+    const ro = new ResizeObserver(put)
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      root.style.removeProperty('--sheet-h')
+    }
+  }, [mobile])
   return (
     <aside
       ref={ref}

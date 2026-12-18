@@ -1,5 +1,6 @@
 import { initialNet, cloneNet } from '../src/sim/topology.ts'
-import { planTrip, newRuntime, routingTable, stpBlocked, renewLease, hostCfg, pathName } from '../src/sim/engine.ts'
+import { planTrip, newRuntime, routingTable, stpBlocked, renewLease, hostCfg, pathName, applyLearn } from '../src/sim/engine.ts'
+import type { Runtime } from '../src/sim/engine.ts'
 import { SCENARIOS, restoreNormal } from '../src/sim/scenarios.ts'
 import { MISSIONS } from '../src/sim/missions.ts'
 import type { Net, PacketKind, Trip } from '../src/sim/types.ts'
@@ -17,8 +18,11 @@ function trip(net: Net, s: string, d: string, k: PacketKind, rt = newRuntime()):
   }
   return t
 }
-const ttls = (t: Trip, leg = 0) => t.legs[leg].segs.map((s) => s.hdr.ttl)
-const macs = (t: Trip, leg = 0) => t.legs[leg].segs.map((s) => s.hdr.srcMac + '>' + s.hdr.dstMac)
+const data = (t: Trip, leg = 0) => t.legs[leg].segs.filter((s) => !s.ctl)
+const ttls = (t: Trip, leg = 0) => data(t, leg).map((s) => s.hdr.ttl)
+const macs = (t: Trip, leg = 0) => data(t, leg).map((s) => s.hdr.srcMac + '>' + s.hdr.dstMac)
+/** Tiru pemutar animasi: switch mempelajari MAC saat frame lewat. */
+const learnAll = (t: Trip, rt: Runtime) => t.legs.forEach((l) => l.segs.forEach((s) => applyLearn(rt, s, 0)))
 
 const base = initialNet()
 
@@ -39,8 +43,10 @@ const base = initialNet()
   ok(t.ok, 'ping pc1->srv')
   ok(JSON.stringify(ttls(t)) === JSON.stringify([64, 64, 63, 63]), 'TTL berkurang di router: ' + ttls(t))
   const m = macs(t)
-  ok(m[0].endsWith('02:52:02:00:00:03') && m[2].startsWith('02:52:02:00:00:03') && m[2].endsWith('02:55:00:00:00:10'), 'MAC berubah setelah router')
-  ok(t.legs[0].segs.every((s) => s.hdr.srcIp === '192.168.10.101' && s.hdr.dstIp === '192.168.30.10'), 'IP tetap tanpa NAT')
+  ok(m[0].endsWith('02:52:02:00:10:01') && m[2].startsWith('02:52:02:00:30:01') && m[2].endsWith('02:55:00:00:00:10'), 'MAC berubah setelah router: ' + m.join(' | '))
+  ok(data(t).every((s) => s.hdr.srcIp === '192.168.10.101' && s.hdr.dstIp === '192.168.30.10'), 'IP tetap tanpa NAT')
+  const d0 = data(t)
+  ok(d0[0].hdr.vlan === undefined && d0[1].hdr.vlan === 10 && d0[2].hdr.vlan === 30 && d0[3].hdr.vlan === undefined, 'tag VLAN hanya di trunk: ' + d0.map((s) => s.hdr.vlan))
   ok(!t.natUsed, 'tanpa NAT ke server lokal')
 
   const w = trip(n, 'pc4', 'internet', 'web')
@@ -52,7 +58,7 @@ const base = initialNet()
   ok(req.segs.some((s) => s.link === 'L-r12a'), 'lewat link utama')
 
   const f = trip(n, 'pc2', 'prn', 'file')
-  ok(f.ok && f.legs[0].segs.length === 2 && !f.legs[0].steps.some((s) => s.kind === 'route'), 'cetak satu VLAN tanpa router')
+  ok(f.ok && data(f).length === 2 && !f.legs[0].steps.some((s) => s.kind === 'route'), 'cetak satu VLAN tanpa router')
   const c = trip(n, 'pc5', 'hp2', 'chat')
   ok(c.ok && c.legs.length >= 2, 'chat lewat server chat')
   const g = trip(n, 'hp1', 'internet', 'web')
@@ -89,7 +95,7 @@ for (const sc of SCENARIOS) {
 {
   const n = cloneNet(base); SCENARIOS.find((s) => s.id === 'dhcp-down')!.apply(n)
   const t = trip(n, 'pc6', 'srv', 'ping')
-  ok(t.fail?.code === 'apipa' && hostCfg(n, n.devices.pc6).ip!.startsWith('169.254.'), 'APIPA saat DHCP mati')
+  ok(t.fail?.code === 'apipa' && hostCfg(n, n.devices.pc6).ip === '169.254.10.106' && hostCfg(n, n.devices.pc6).prefix === 16 && !hostCfg(n, n.devices.pc6).gateway, 'APIPA 169.254.10.106/16 saat DHCP mati: ' + hostCfg(n, n.devices.pc6).ip)
   ok(trip(n, 'pc1', 'srv', 'ping').ok, 'perangkat lain masih punya sewa')
 }
 {
@@ -100,7 +106,7 @@ for (const sc of SCENARIOS) {
 {
   const n = cloneNet(base); n.links['L-sw12a'].up = false
   const t = trip(n, 'pc5', 'srv', 'ping')
-  ok(t.ok && t.usedBackup && t.legs[0].segs.some((s) => s.link === 'L-sw12b'), 'STP buka kabel cadangan')
+  ok(t.ok && t.usedBackup && data(t).some((s) => s.link === 'L-sw12b'), 'STP buka kabel cadangan')
   n.links['L-sw12b'].up = false
   const t2 = trip(n, 'pc5', 'srv', 'ping')
   ok(!t2.ok && t2.fail?.code === 'link-down', 'dua kabel antar-switch putus -> link-down: ' + t2.fail?.code)
@@ -147,17 +153,49 @@ for (const sc of SCENARIOS) {
   const n4 = cloneNet(base); MISSIONS[3].start!(n4)
   ok(trip(n4, 'pc5', 'srv', 'ping').fail?.code === 'wrong-subnet', 'misi 4 awal: salah subnet')
 }
-// Pembelajaran MAC dan ARP di dalam satu perjalanan
+// ARP, tabel MAC, dan cache yang bertahan antarpengiriman
 {
   const n = cloneNet(base)
   const rtx = newRuntime()
-  const t = trip(n, 'pc1', 'internet', 'web', rtx)
-  const sw = t.legs.flatMap((l) => l.steps).filter((s) => s.kind === 'switch')
-  ok(sw[0].text.includes('belum mengenal'), 'switch pertama kali flooding')
-  ok(sw[sw.length - 1].text.includes('melihat MAC tujuan'), 'switch sudah kenal MAC di langkah terakhir')
-  const arps = t.legs.flatMap((l) => l.steps).filter((s) => s.kind === 'arp').map((s) => s.device + ':' + s.text.match(/pemilik ([\d.]+)/)![1])
-  ok(new Set(arps).size === arps.length, 'tidak ada ARP yang diulang')
+  const t = trip(n, 'pc1', 'srv', 'ping', rtx)
+  const ctl = t.legs[0].segs.filter((s) => s.ctl)
+  ok(ctl.some((s) => s.ctl === 'arp-req' && s.hdr.dstMac === 'ff:ff:ff:ff:ff:ff') && ctl.some((s) => s.ctl === 'arp-rep'), 'ARP request broadcast lalu reply unicast')
+  ok(t.hops === 4 && t.path.length === 5, 'lompatan tidak menghitung ARP: ' + t.hops)
+  ok(rtx.arp.pc1?.['192.168.10.1']?.mac === '02:52:02:00:10:01', 'cache ARP PC tersimpan')
+  learnAll(t, rtx)
+  ok(rtx.mac.sw1?.['02:57:00:00:01:01']?.port === 'Gi0/4', 'tabel MAC switch tersimpan')
+  const t2 = trip(n, 'pc1', 'srv', 'ping', rtx)
+  ok(t2.legs.every((l) => l.segs.every((s) => !s.ctl)), 'pengiriman kedua tanpa ARP')
+  const sw2 = t2.legs.flatMap((l) => l.steps).filter((s) => s.kind === 'switch')
+  ok(sw2.length > 0 && sw2.every((s) => !s.text.includes('belum mengenal')), 'pengiriman kedua tanpa flooding')
+  // Setelah tabel MAC dikosongkan (cache ARP tetap), switch flooding lagi.
+  rtx.mac = {}
+  const t3 = trip(n, 'pc1', 'srv', 'ping', rtx)
+  ok(t3.legs.flatMap((l) => l.steps).some((s) => s.kind === 'switch' && s.text.includes('belum mengenal')), 'tabel MAC kosong -> flooding')
+  const arps = trip(n, 'pc1', 'internet', 'web', newRuntime()).legs.flatMap((l) => l.steps).filter((s) => s.title.startsWith('ARP request')).map((s) => s.device + ':' + s.hdr!.dstIp)
+  ok(new Set(arps).size === arps.length, 'tidak ada ARP yang diulang: ' + arps.join(' '))
   ok(!arps.some((a) => a.startsWith('r2:192.168.10.')), 'router tidak perlu ARP ke PC yang sudah bertanya')
+}
+// Urutan buka situs, PAT, DNS berantai dan cache
+{
+  const n = cloneNet(base)
+  const rtx = newRuntime()
+  const w = trip(n, 'pc4', 'internet', 'web', rtx)
+  const kinds = w.legs.map((l) => l.kind).join(',')
+  ok(kinds === 'dns,dns,dns,dns,tcp,tcp,tcp,tls,tls,web,reply', 'urutan DNS, TCP, TLS, HTTPS: ' + kinds)
+  ok(w.legs[1].segs.some((s) => s.link === 'L-wan'), 'DNS kantor diteruskan ke DNS publik lewat WAN')
+  const get = w.legs.find((l) => l.kind === 'web')!
+  const out = data(w, w.legs.indexOf(get)).at(-1)!.hdr
+  ok(out.srcIp === '203.0.113.2' && out.sport! >= 62000 && out.dport === 443, 'PAT: IP dan port asal diterjemahkan')
+  const inside = data(w, w.legs.indexOf(get))[0].hdr.sport!
+  const back = data(w, w.legs.length - 1).at(-1)!.hdr
+  ok(back.dstIp === '192.168.10.104' && back.dport === inside, 'balasan diterjemahkan balik ke IP dan port privat')
+  const tcpNat = rtx.nat.filter((e) => e.inside === '192.168.10.104' && e.insidePort === inside)
+  ok(tcpNat.length === 1, 'satu catatan NAT untuk satu koneksi TCP: ' + tcpNat.length)
+  const w2 = trip(n, 'pc4', 'internet', 'web', rtx)
+  ok(w2.ok && w2.legs.filter((l) => l.kind === 'dns').length === 2, 'jawaban DNS diambil dari cache server')
+  const r1 = routingTable(n, 'r1').find((r) => r.net === '192.168.10.0')!
+  ok(r1.cost === 20 && r1.pathCost === 10 && r1.destCost === 10, 'rincian cost OSPF 10 + 10 = 20')
 }
 console.log(`\n${pass} lulus, ${failN} gagal`)
 process.exit(failN ? 1 : 0)

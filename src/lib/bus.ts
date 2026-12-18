@@ -19,6 +19,9 @@ export function cmd(c: Cmd) {
   subs.forEach((f) => f(c))
 }
 
+let rmq: MediaQueryList | null = null
 export function reducedMotion() {
-  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (typeof window === 'undefined') return false
+  rmq ??= window.matchMedia('(prefers-reduced-motion: reduce)')
+  return document.documentElement.dataset.calm === '1' || rmq.matches
 }

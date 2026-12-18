@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useApp } from '../state/store.ts'
+import { useApp, RT } from '../state/store.ts'
 import { Sheet } from './Sheet.tsx'
 import { IconAlert, IconFlag, IconQuiz, IconBook, IconCheck, IconUndo, IconSend } from './icons.tsx'
 import { SCENARIOS } from '../sim/scenarios.ts'
@@ -10,7 +10,7 @@ import { cmd } from '../lib/bus.ts'
 import { save, load } from '../lib/persist.ts'
 import { PACKET_COLOR } from '../lib/colors.ts'
 import type { PacketKind } from '../sim/types.ts'
-import { KIND_LABEL } from '../sim/engine.ts'
+import { KIND_LABEL, clearRuntime } from '../sim/engine.ts'
 
 function trySend(src: string, dst: string, kind: PacketKind) {
   const st = useApp.getState()
@@ -306,6 +306,21 @@ export function QuizPanel() {
 
 /* ---------------------------- Kartu konsep ---------------------------- */
 
+function Exercise({ q, a }: { q: string; a: string }) {
+  const [show, setShow] = useState(false)
+  return (
+    <div className="exercise">
+      <p>
+        <strong>Latihan:</strong> {q}
+      </p>
+      <button className="btn small" aria-expanded={show} onClick={() => setShow(!show)}>
+        {show ? 'Sembunyikan jawaban' : 'Tampilkan jawaban'}
+      </button>
+      {show && <p className="answer">{a}</p>}
+    </div>
+  )
+}
+
 export function ConceptPanel() {
   const st = useApp.getState()
   const [open, setOpen] = useState<string | null>(CONCEPTS[0].id)
@@ -321,6 +336,7 @@ export function ConceptPanel() {
               <div className="card-body">
                 <p>{c.text}</p>
                 <p className="analogy">{c.analogy}</p>
+                {c.exercise && <Exercise q={c.exercise.q} a={c.exercise.a} />}
                 <button
                   className="btn primary"
                   onClick={() => {
@@ -328,11 +344,13 @@ export function ConceptPanel() {
                     st.setFocus({ device: c.look[0], link: c.link })
                     if (c.trip) {
                       st.restoreAll()
+                      if (c.fresh) clearRuntime(RT)
                       trySend(c.trip.src, c.trip.dst, c.trip.kind)
                       if (c.link) st.setFocus({ device: c.look[0], link: c.link })
                     } else {
-                      st.select(c.look[c.look.length - 1])
+                      st.select(c.select ?? c.look[c.look.length - 1])
                     }
+                    if (c.tables) st.set({ tablesOpen: true })
                     st.toast(c.note, 'info')
                   }}
                 >

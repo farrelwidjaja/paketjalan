@@ -5,6 +5,7 @@ import { IconSend, IconSwap, IconPause, IconPlay, IconStop, IconFollow, IconChec
 import { sendMain, sendBurst, cancelMain, setPaused, flatSteps, player, loadLevel } from '../anim/player.ts'
 import { PACKET_COLOR, TYPE_ORDER, TYPE_PLURAL, LOAD_COLOR } from '../lib/colors.ts'
 import { pathName, KIND_LABEL } from '../sim/engine.ts'
+import { isDocIp } from '../sim/ip.ts'
 import { cmd } from '../lib/bus.ts'
 import type { Header, PacketKind, StepKind } from '../sim/types.ts'
 
@@ -23,6 +24,8 @@ const STEP_LABEL: Record<StepKind, string> = {
   route: 'Router',
   nat: 'NAT',
   dns: 'DNS',
+  tcp: 'TCP',
+  tls: 'TLS',
   arrive: 'Sampai',
   fail: 'Gagal',
   info: 'Info',
@@ -51,41 +54,73 @@ export function DeviceSelect({ value, onChange, label, exclude }: { value: strin
   )
 }
 
+function IpVal({ ip }: { ip: string }) {
+  return (
+    <b className="mono">
+      {ip}
+      {isDocIp(ip) && <em className="docip"> alamat contoh</em>}
+    </b>
+  )
+}
+
 function HeaderView({ hdr, prev }: { hdr: Header; prev?: Header | null }) {
   const ch = (k: keyof Header) => (prev && prev[k] !== hdr[k] ? ' changed' : '')
+  const arp = hdr.proto.startsWith('ARP')
+  const icmp = hdr.proto.startsWith('ICMP')
+  const docShown = isDocIp(hdr.srcIp) || isDocIp(hdr.dstIp)
   return (
     <div className="hdr" aria-label="Isi header paket">
       <div className={`hrow${ch('srcIp')}`}>
-        <span>IP asal</span>
-        <b className="mono">{hdr.srcIp}</b>
+        <span>{arp ? 'IP penanya' : 'IP asal'}</span>
+        <IpVal ip={hdr.srcIp} />
       </div>
       <div className={`hrow${ch('dstIp')}`}>
-        <span>IP tujuan</span>
-        <b className="mono">{hdr.dstIp}</b>
+        <span>{arp ? 'IP yang dicari' : 'IP tujuan'}</span>
+        <IpVal ip={hdr.dstIp} />
       </div>
+      {!arp && icmp && (hdr.sport !== undefined || hdr.dport !== undefined) && (
+        <div className={`hrow${ch('sport')}${ch('dport')}`}>
+          <span>ID ICMP</span>
+          <b className="mono">{hdr.sport ?? hdr.dport}</b>
+        </div>
+      )}
+      {!arp && !icmp && hdr.sport !== undefined && (
+        <div className={`hrow${ch('sport')}`}>
+          <span>Port asal</span>
+          <b className="mono">{hdr.sport}</b>
+        </div>
+      )}
+      {!arp && !icmp && hdr.dport !== undefined && (
+        <div className={`hrow${ch('dport')}`}>
+          <span>Port tujuan</span>
+          <b className="mono">{hdr.dport}</b>
+        </div>
+      )}
       <div className={`hrow${ch('srcMac')}`}>
         <span>MAC asal</span>
-        <b className="mono">{hdr.srcMac}</b>
+        <b className="mono">{hdr.srcMac || '-'}</b>
       </div>
       <div className={`hrow${ch('dstMac')}`}>
         <span>MAC tujuan</span>
-        <b className="mono">{hdr.dstMac}</b>
+        <b className="mono">
+          {hdr.dstMac || '-'}
+          {hdr.dstMac === 'ff:ff:ff:ff:ff:ff' && <em className="docip"> broadcast</em>}
+        </b>
       </div>
       <div className={`hrow${ch('ttl')}`}>
         <span>TTL</span>
-        <b className="mono">{hdr.ttl}</b>
+        <b className="mono">{arp ? 'tidak ada (ARP tidak melewati router)' : hdr.ttl}</b>
       </div>
       <div className="hrow">
         <span>Protokol</span>
         <b className="mono">{hdr.proto}</b>
       </div>
-      {hdr.vlan !== undefined && (
-        <div className="hrow">
-          <span>Tag VLAN</span>
-          <b className="mono">{hdr.vlan}</b>
-        </div>
-      )}
-      {hdr.nat && <div className="hnote">{hdr.nat}</div>}
+      <div className={`hrow${ch('vlan')}`}>
+        <span>Tag VLAN</span>
+        <b className="mono">{hdr.vlan !== undefined ? `${hdr.vlan} (802.1Q, di kabel trunk)` : 'tanpa tag'}</b>
+      </div>
+      {hdr.nat && <div className="hnote">NAT: {hdr.nat}</div>}
+      {docShown && <div className="hnote muted">Alamat contoh berasal dari blok khusus dokumentasi (RFC 5737), bukan alamat sungguhan.</div>}
     </div>
   )
 }
@@ -152,7 +187,9 @@ export function SendPanel() {
     st.setFocus(null)
     const t = sendMain(form.src, form.dst, form.kind)
     if (!t.ok && t.fail?.device) st.setFocus({ device: t.fail.device, link: t.fail.link })
-    if (st.isMobile) cmd({ type: 'look', ids: [form.src, form.dst] })
+    // Tanpa mode ikuti, kamera membingkai asal dan tujuan sekaligus.
+    if (!useApp.getState().prefs.followPacket) cmd({ type: 'look', ids: [form.src, form.dst] })
+    else cmd({ type: 'stopFollow' })
   }
   const trip = log.trip
   const done = trip && !log.running
@@ -241,9 +278,10 @@ export function SendPanel() {
               {trip.ok ? (
                 <>
                   <p>
-                    {trip.hops} lompatan antarperangkat, melewati {trip.routers.length} router, sekitar {Math.max(1, Math.round(trip.ms))} ms (waktu simulasi).
+                    Jalur data melewati {trip.path.length} perangkat, yaitu {trip.hops} lompatan (satu lompatan = satu kabel atau Wi-Fi), termasuk {trip.routers.length} router.
+                    {' '}Seluruh percakapan ({trip.legs.length} tahap{trip.legs.length > 2 ? ', termasuk DNS dan jabat tangan bila ada' : ', pergi dan pulang'}) memakan {trip.ms < 1 ? 'kurang dari 1 ms' : `sekitar ${Math.round(trip.ms)} ms`} waktu simulasi, bukan hasil pengukuran.
                     {trip.natUsed && ' Paket melewati NAT di Router Utama.'}
-                    {trip.usedBackup && ' Paket memakai jalur cadangan.'}
+                    {trip.usedBackup && ' Paket memakai link cadangan.'}
                   </p>
                   {trip.path.length > 0 && <p className="path">{pathName(net, trip)}</p>}
                 </>
@@ -281,7 +319,12 @@ export function SendPanel() {
             <h3>Langkah demi langkah</h3>
             <p className="muted small">Klik langkah untuk menyorot perangkatnya dan melihat isi header paket di titik itu.</p>
             <ol className="steps" ref={listRef}>
-              {shown.map((s, i) => (
+              {shown.map((s, i) => [
+                (i === 0 || shown[i - 1].leg !== s.leg) && (
+                  <li key={`leg-${s.leg}`} className="leg-sep" aria-hidden={false}>
+                    Tahap {s.leg + 1}: {trip.legs[s.leg]?.label}
+                  </li>
+                ),
                 <li key={i} className={`step k-${s.kind}${sel === i ? ' on' : ''}`}>
                   <button
                     onClick={() => {
@@ -295,14 +338,17 @@ export function SendPanel() {
                     <span className="st-text">{s.text}</span>
                   </button>
                   {sel === i && selStep?.hdr && <HeaderView hdr={selStep.hdr} prev={prevHdr} />}
-                </li>
-              ))}
+                </li>,
+              ])}
             </ol>
             {log.running && <p className="muted small typing">Paket sedang berjalan…</p>}
           </section>
           <p className="muted small">
-            MAC berganti setiap kali paket melewati router, karena router membuat frame baru untuk lompatan berikutnya. IP asal dan tujuan tetap sama, kecuali saat NAT di Router Utama.
+            MAC berganti setiap kali paket melewati router, karena router membuat frame baru untuk lompatan berikutnya. Di dalam jaringan lokal IP asal dan tujuan tetap sama. NAT di Router Utama mengganti IP dan port asal privat menjadi IP publik saat keluar ke Internet, lalu mengembalikannya saat balasan masuk.
           </p>
+          <button className="btn small" onClick={() => st.set({ tablesOpen: true })}>
+            Lihat tabel MAC, ARP, routing, dan NAT
+          </button>
         </>
       )}
       {!trip && <p className="muted">Pilih asal, tujuan, dan jenis paket, lalu tekan Kirim paket. Kamu akan melihat paket berjalan dan penjelasan tiap langkahnya.</p>}

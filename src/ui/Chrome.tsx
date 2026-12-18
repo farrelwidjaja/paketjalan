@@ -3,7 +3,6 @@ import { useApp } from '../state/store.ts'
 import { cmd } from '../lib/bus.ts'
 import { openDevice } from '../lib/pick.ts'
 import { TYPE_LABEL } from '../lib/colors.ts'
-import { hostCfg, isEndHost } from '../sim/engine.ts'
 import {
   DeviceIcon,
   IconPlus,
@@ -24,85 +23,13 @@ import {
   IconBuild,
   IconClose,
   IconLayers,
+  IconFollow,
 } from './icons.tsx'
 import { startTour } from './TourAndBuild.tsx'
-import type { Device, DeviceType } from '../sim/types.ts'
+import type { Device } from '../sim/types.ts'
+import { searchDevices } from '../lib/search.ts'
 
 /* ---------------------------- Pencarian ---------------------------- */
-
-const KEYWORDS: Record<DeviceType, string[]> = {
-  internet: ['internet', 'isp', 'awan', 'cloud', 'luar'],
-  router: ['router', 'gateway', 'perute'],
-  switch: ['switch', 'sakelar'],
-  server: ['server', 'peladen'],
-  pc: ['pc', 'komputer', 'desktop'],
-  laptop: ['laptop', 'notebook', 'komputer'],
-  printer: ['printer', 'pencetak', 'cetak'],
-  ap: ['access', 'point', 'wifi', 'ap', 'nirkabel'],
-  phone: ['hp', 'ponsel', 'handphone', 'telepon', 'phone'],
-}
-
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9.\s]/g, ' ')
-    .trim()
-
-function dl(a: string, b: string) {
-  const m = a.length
-  const n = b.length
-  const d: number[][] = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)])
-  for (let j = 1; j <= n; j++) d[0][j] = j
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++) {
-      const c = a[i - 1] === b[j - 1] ? 0 : 1
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c)
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
-    }
-  return d[m][n]
-}
-
-export interface Hit {
-  d: Device
-  score: number
-  fuzzy: boolean
-}
-
-export function searchDevices(devices: Device[], q: string, net: Parameters<typeof hostCfg>[0]): Hit[] {
-  const nq = norm(q)
-  if (!nq) return []
-  const toks = nq.split(/\s+/).filter(Boolean)
-  const out: Hit[] = []
-  devices.forEach((d, order) => {
-    const ip = isEndHost(d) && d.type !== 'internet' ? hostCfg(net, d).ip ?? '' : d.ip ?? d.ifaces?.[0]?.ip ?? ''
-    const hay = norm(`${d.name} ${TYPE_LABEL[d.type]} ${KEYWORDS[d.type].join(' ')} ${ip}`)
-    const words = hay.split(/\s+/)
-    if (hay.includes(nq)) {
-      const inName = norm(d.name).includes(nq)
-      out.push({ d, score: (inName ? 0 : 0.3) + order * 0.001, fuzzy: false })
-      return
-    }
-    let total = 0
-    for (const t of toks) {
-      let best = Infinity
-      for (const w of words) {
-        if (w.startsWith(t) || (t.length >= 3 && w.includes(t))) {
-          best = 0
-          break
-        }
-        const cut = w.slice(0, Math.max(t.length, 1) + 1)
-        const dist = Math.min(dl(t, w), dl(t, cut))
-        best = Math.min(best, dist / Math.max(3, t.length))
-      }
-      total += best
-    }
-    const avg = total / toks.length
-    if (avg <= 0.34) out.push({ d, score: 1 + avg + order * 0.001, fuzzy: true })
-  })
-  return out.sort((a, b) => a.score - b.score)
-}
 
 function Search() {
   const net = useApp((s) => s.net)
@@ -112,7 +39,7 @@ function Search() {
   const mobile = useApp((s) => s.isMobile)
   const [expanded, setExpanded] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const hits = useMemo(() => searchDevices(Object.values(net.devices), q, net).slice(0, 7), [q, net])
+  const hits = useMemo(() => searchDevices(Object.values(net.devices), q, net).slice(0, /\d\./.test(q) ? 16 : 7), [q, net])
   const go = (d: Device) => {
     openDevice(d.id)
     setOpen(false)
@@ -180,13 +107,14 @@ function Search() {
         <div className="search-pop" id="search-results" role="listbox" aria-label="Hasil pencarian">
           {hits.length === 0 ? (
             <p className="none">
-              Tidak ada hasil untuk “{q.trim()}”. Coba nama perangkat, misalnya router, switch, atau server.
+              Tidak ada hasil untuk “{q.trim()}”. Coba nama perangkat atau alamat IP.
             </p>
           ) : (
             <>
               {fuzzyTop && (
                 <p className="dym">
-                  Maksudmu <button onMouseDown={(e) => e.preventDefault()} onClick={() => go(hits[0].d)}>{hits[0].d.name}</button>?
+                  Maksudmu{' '}
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={() => go(hits[0].d)}>{hits[0].d.name}</button>?
                 </p>
               )}
               {hits.map((h, i) => (
@@ -201,7 +129,7 @@ function Search() {
                 >
                   <DeviceIcon type={h.d.type} size={18} />
                   <span>{h.d.name}</span>
-                  <small>{TYPE_LABEL[h.d.type]}</small>
+                  <small className={h.ip ? 'mono' : undefined}>{h.ip ?? TYPE_LABEL[h.d.type]}</small>
                 </button>
               ))}
             </>
@@ -233,7 +161,7 @@ export function TopBar() {
           st.setFocus(null)
           cmd({ type: 'reset' })
         }}
-        title="Kembali ke tampilan seluruh jaringan"
+        title="Seluruh jaringan: kembali ke tampilan semua perangkat"
         aria-label="PaketJalan, kembali ke tampilan seluruh jaringan"
       >
         <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden>
@@ -273,7 +201,7 @@ export function TopBar() {
 
 /* ---------------------------- Kontrol tampilan ---------------------------- */
 
-function HoldButton({ dir, label, children }: { dir: 1 | -1; label: string; children: React.ReactNode }) {
+function HoldButton({ dir, label, tip, children }: { dir: 1 | -1; label: string; tip: string; children: React.ReactNode }) {
   const timer = useRef<number | null>(null)
   const held = useRef(false)
   const stop = () => {
@@ -285,7 +213,7 @@ function HoldButton({ dir, label, children }: { dir: 1 | -1; label: string; chil
     <button
       className="ctl"
       aria-label={label}
-      title={label}
+      title={tip}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         held.current = false
@@ -314,16 +242,16 @@ export function ViewControls({ webgl }: { webgl: boolean }) {
   const sel = useApp((s) => s.selected)
   return (
     <div className={`viewctl${sel ? ' shifted' : ''}`} role="toolbar" aria-label="Kontrol tampilan">
-      <HoldButton dir={1} label="Perbesar">
+      <HoldButton dir={1} label="Perbesar" tip="Perbesar (tahan untuk terus memperbesar)">
         <IconPlus size={22} />
       </HoldButton>
-      <HoldButton dir={-1} label="Perkecil">
+      <HoldButton dir={-1} label="Perkecil" tip="Perkecil (tahan untuk terus memperkecil)">
         <IconMinus size={22} />
       </HoldButton>
       <button
         className="ctl"
         aria-label="Seluruh jaringan"
-        title="Seluruh jaringan"
+        title="Seluruh jaringan: kembali ke tampilan semua perangkat"
         onClick={() => {
           st.setFocus(null)
           cmd({ type: 'reset' })
@@ -397,6 +325,23 @@ export function Dock() {
 }
 
 /* ---------------------------- Lain-lain ---------------------------- */
+
+/** Penanda saat kamera mengikuti paket, dengan tombol untuk berhenti atau mengikuti lagi. */
+export function FollowChip() {
+  const running = useApp((s) => s.log.running)
+  const follow = useApp((s) => s.prefs.followPacket)
+  const st = useApp.getState()
+  if (!running) return null
+  return (
+    <div className="follow-chip" role="status">
+      <IconFollow size={16} />
+      <span>{follow ? 'Kamera mengikuti paket' : 'Kamera tidak mengikuti paket'}</span>
+      <button className="btn small" onClick={() => st.setPref('followPacket', !follow)}>
+        {follow ? 'Berhenti mengikuti' : 'Ikuti paket'}
+      </button>
+    </div>
+  )
+}
 
 export function TapChip() {
   const tapped = useApp((s) => s.tapped)

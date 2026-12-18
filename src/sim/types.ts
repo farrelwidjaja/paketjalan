@@ -86,6 +86,8 @@ export interface Net {
   services: NetServices
   /** Sewa DHCP: id perangkat -> IP. */
   leases: Record<string, string>
+  /** Sewa terakhir yang pernah dipakai (dasar alamat APIPA yang mudah dikenali). */
+  lastLeases?: Record<string, string>
 }
 
 export type PacketKind = 'ping' | 'web' | 'file' | 'chat'
@@ -97,6 +99,9 @@ export interface Header {
   dstMac: string
   ttl: number
   proto: string
+  /** Port asal dan tujuan (TCP/UDP), atau nomor ID untuk ICMP (di sport). */
+  sport?: number
+  dport?: number
   vlan?: number
   /** Catatan NAT di titik ini, bila ada. */
   nat?: string
@@ -109,9 +114,11 @@ export interface Seg {
   hdr: Header
   /** Pembelajaran tabel MAC yang terjadi saat frame tiba di switch tujuan segmen. */
   learn?: { sw: string; mac: string; port: string }[]
+  /** Frame kendali ARP (tidak dihitung sebagai lompatan data). */
+  ctl?: 'arp-req' | 'arp-rep'
 }
 
-export type StepKind = 'start' | 'arp' | 'switch' | 'ap' | 'route' | 'nat' | 'dns' | 'arrive' | 'fail' | 'info'
+export type StepKind = 'start' | 'arp' | 'switch' | 'ap' | 'route' | 'nat' | 'dns' | 'tcp' | 'tls' | 'arrive' | 'fail' | 'info'
 
 export interface Step {
   kind: StepKind
@@ -137,7 +144,9 @@ export interface Failure {
 
 export interface Leg {
   label: string
-  kind: PacketKind | 'dns' | 'reply'
+  kind: PacketKind | 'dns' | 'reply' | 'tcp' | 'tls'
+  /** Dianimasikan lebih cepat (jabat tangan TCP/TLS). */
+  fast?: boolean
   segs: Seg[]
   steps: Step[]
   ok: boolean
