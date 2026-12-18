@@ -113,10 +113,10 @@ export function BackupLinks({ d }: { d: Device }) {
 export function AclRules({ d }: { d: Device }) {
   const on = useApp((s) => s.net.services.guestIsolation)
   if (d.id !== 'r2') return null
-  const rows: [string, string, string, string][] = [
-    ['Tolak', '192.168.20.0/24 (VLAN 20 Tamu)', '192.168.10.0/24 (VLAN 10 Staf)', on ? 'Aktif' : 'Mati'],
-    ['Tolak', '192.168.20.0/24 (VLAN 20 Tamu)', '192.168.30.0/24 (VLAN 30 Server)', on ? 'Aktif' : 'Mati'],
-    ['Izinkan', 'Semua', 'Semua tujuan lain, termasuk Internet', 'Aktif'],
+  const rows: [string, string, string, string, string, string][] = [
+    ['Tolak', '192.168.20.0/24', 'VLAN 20 Tamu', '192.168.10.0/24', 'VLAN 10 Staf', on ? 'Aktif' : 'Mati'],
+    ['Tolak', '192.168.20.0/24', 'VLAN 20 Tamu', '192.168.30.0/24', 'VLAN 30 Server', on ? 'Aktif' : 'Mati'],
+    ['Izinkan', 'Semua', '', 'Semua tujuan lain', 'termasuk Internet', 'Aktif'],
   ]
   return (
     <section id="aturan-acl" tabIndex={-1}>
@@ -128,16 +128,23 @@ export function AclRules({ d }: { d: Device }) {
               <th>Aksi</th>
               <th>Dari</th>
               <th>Ke</th>
-              <th>Status</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r[0] + r[2]}>
-                <td>{r[0]}</td>
-                <td className="mono">{r[1]}</td>
-                <td className="mono">{r[2]}</td>
-                <td>{r[3]}</td>
+              <tr key={r[0] + r[3]}>
+                <td>
+                  {r[0]}
+                  <div className="muted small">{r[5]}</div>
+                </td>
+                <td>
+                  <span className={/\d/.test(r[1]) ? 'mono' : undefined}>{r[1]}</span>
+                  {r[2] ? <div className="muted small">{r[2]}</div> : null}
+                </td>
+                <td>
+                  <span className={/\d/.test(r[3]) ? 'mono' : undefined}>{r[3]}</span>
+                  <div className="muted small">{r[4]}</div>
+                </td>
               </tr>
             ))}
           </tbody>
