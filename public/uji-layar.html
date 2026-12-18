@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Uji layar</title>
+<style>
+  body { margin: 0; background: #222; color: #eee; font: 14px system-ui; }
+  p { margin: 6px 10px; }
+  iframe { display: block; margin: 0 10px; border: 1px solid #555; background: #000; }
+</style>
+</head>
+<body>
+<p id="t"></p>
+<iframe id="f"></iframe>
+<script>
+  const q = new URLSearchParams(location.search)
+  const w = +(q.get('w') || 390), h = +(q.get('h') || 844)
+  const f = document.getElementById('f')
+  f.width = w; f.height = h
+  f.src = '/' + (q.get('p') || '')
+  document.getElementById('t').textContent = w + ' x ' + h
+</script>
+</body>
+</html>
