@@ -10,7 +10,7 @@ import { prefixToMask, isValidIp, isNetOrBroadcast, sameSubnet, inNet, isApipa }
 import { deviceIssue } from '../lib/status.ts'
 import { cmd } from '../lib/bus.ts'
 import type { Device, Net } from '../sim/types.ts'
-import { ArpCache, BackupLinks, DesignNotes, NatRows } from './Tables.tsx'
+import { AclRules, ArpCache, BackupLinks, DesignNotes, NatRows } from './Tables.tsx'
 
 const SERVICE_INFO: Record<string, { name: string; port: string; text: string }> = {
   web: { name: 'Website (HTTP/HTTPS)', port: 'TCP 80 dan 443', text: 'Menyajikan halaman intranet.kantor.internal.' },
@@ -193,6 +193,7 @@ function DeviceBody({ d, net }: { d: Device; net: Net }) {
 
       {d.type === 'ap' && <SsidTable d={d} />}
       {d.type === 'router' && <RouterTables d={d} net={net} />}
+      <AclRules d={d} />
       {(d.type === 'switch' || d.type === 'ap') && <MacTable d={d} net={net} />}
       {d.type !== 'switch' && d.type !== 'internet' && <ArpCache d={d} net={net} />}
       <BackupLinks d={d} />

@@ -318,7 +318,17 @@ export function SendPanel() {
                         >
                           Kirim ke Internet saja
                         </button>
-                        <button className="btn" onClick={() => st.select('r2')}>
+                        <button
+                          className="btn"
+                          onClick={() => {
+                            st.select('r2')
+                            window.setTimeout(() => {
+                              const el = document.getElementById('aturan-acl')
+                              el?.scrollIntoView({ block: 'start' })
+                              el?.focus({ preventScroll: true })
+                            }, 350)
+                          }}
+                        >
                           Lihat aturan di Router Inti
                         </button>
                       </div>

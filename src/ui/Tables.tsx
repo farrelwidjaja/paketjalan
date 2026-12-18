@@ -109,6 +109,48 @@ export function BackupLinks({ d }: { d: Device }) {
   )
 }
 
+/** Aturan ACL di Router Inti, supaya tombol "Lihat aturan" menunjuk ke isi yang jelas. */
+export function AclRules({ d }: { d: Device }) {
+  const on = useApp((s) => s.net.services.guestIsolation)
+  if (d.id !== 'r2') return null
+  const rows: [string, string, string, string][] = [
+    ['Tolak', '192.168.20.0/24 (VLAN 20 Tamu)', '192.168.10.0/24 (VLAN 10 Staf)', on ? 'Aktif' : 'Mati'],
+    ['Tolak', '192.168.20.0/24 (VLAN 20 Tamu)', '192.168.30.0/24 (VLAN 30 Server)', on ? 'Aktif' : 'Mati'],
+    ['Izinkan', 'Semua', 'Semua tujuan lain, termasuk Internet', 'Aktif'],
+  ]
+  return (
+    <section id="aturan-acl" tabIndex={-1}>
+      <h3>Aturan ACL (isolasi tamu)</h3>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Aksi</th>
+              <th>Dari</th>
+              <th>Ke</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r[0] + r[2]}>
+                <td>{r[0]}</td>
+                <td className="mono">{r[1]}</td>
+                <td className="mono">{r[2]}</td>
+                <td>{r[3]}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="muted">
+        Aturan dibaca dari atas ke bawah, dan aturan pertama yang cocok yang dipakai. Karena itu HP Tamu tidak bisa ke
+        Server Kantor, tetapi tetap bisa ke Internet.
+      </p>
+    </section>
+  )
+}
+
 export function DesignNotes({ d }: { d: Device }) {
   const notes = DESIGN_NOTES[d.id]
   if (!notes) return null
