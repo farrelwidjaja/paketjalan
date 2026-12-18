@@ -101,6 +101,17 @@ for (const [name, W, H, mobile] of SCREENS) {
   }
 }
 
+// Posisi lama yang jauh (bercincin luar) dilepas bila tempat dekat sudah bebas.
+{
+  const it = { id: 'a', x: 500, y: 400, r: 20, w: 90, h: 22, prio: 5, depth: 0 }
+  const b = { x: 4, y: 62, w: 1432, h: 747 }
+  const far = layoutLabels([{ ...it, prev: 3 * 8 }], b)[0]
+  ok(far.cand < 8 && !far.leader, `label kembali dekat perangkat setelah tempatnya bebas (cand ${far.cand})`)
+  // Perangkat sebagian di bawah bilah atas tetap berlabel, labelnya di dalam area.
+  const top = layoutLabels([{ ...it, y: 30 }], b, [], { x: 0, y: 0, w: 1440, h: 813 })
+  ok(top.length === 1 && top[0].y >= b.y, 'perangkat di tepi atas layar tetap berlabel')
+}
+
 // Zoom jauh dan dekat di 2D: perangkat di layar tetap berlabel semua.
 for (const zoom of [0.5, 1, 2.5, 4]) {
   const W = 1440

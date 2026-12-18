@@ -113,9 +113,11 @@ function discHit(c: Box, d: { x: number; y: number; r: number }) {
  * dipakai (misalnya di bawah bilah atas). Perangkat di luar layar tidak
  * dilabeli karena perangkatnya pun tidak terlihat.
  */
-export function layoutLabels(items: LabelIn[], bounds: Box, blocked: Box[] = []): LabelOut[] {
+export function layoutLabels(items: LabelIn[], bounds: Box, blocked: Box[] = [], view: Box = bounds): LabelOut[] {
+  // `view` adalah seluruh layar: perangkat yang masih terlihat walau sebagian
+  // di bawah bilah atas tetap dilabeli, labelnya didorong masuk ke `bounds`.
   const inView = items.filter(
-    (it) => it.x >= bounds.x - it.r && it.x <= bounds.x + bounds.w + it.r && it.y >= bounds.y - it.r && it.y <= bounds.y + bounds.h + it.r,
+    (it) => it.x >= view.x - it.r && it.x <= view.x + view.w + it.r && it.y >= view.y - it.r && it.y <= view.y + view.h + it.r,
   )
   const order = [...inView].sort((a, b) => a.prio - b.prio || a.depth - b.depth || a.id.localeCompare(b.id))
   const placed: Box[] = [...blocked]
@@ -136,12 +138,19 @@ export function layoutLabels(items: LabelIn[], bounds: Box, blocked: Box[] = [])
   for (const it of order) {
     let best = -1
     let bestCost = Infinity
-    // Histeresis: posisi lama dipakai lagi selama masih bebas tabrakan.
+    // Histeresis: posisi lama dipakai lagi selama masih bebas tabrakan,
+    // kecuali ada tempat bebas di cincin yang lebih dekat ke perangkat.
     if (it.prev !== undefined && it.prev >= 0 && it.prev < CAND_COUNT) {
       const c = candidate(it, it.prev)
       if (cost(it, c) === 0) {
         best = it.prev
         bestCost = 0
+        for (let k = 0; k < c.ring * DIRS.length; k++) {
+          if (cost(it, candidate(it, k)) === 0) {
+            best = k
+            break
+          }
+        }
       }
     }
     if (best < 0) {

@@ -95,7 +95,7 @@ export function Labels() {
         items.push({ id, x: p.x, y: p.y, r: p.r, w: s.w, h: s.h, prio, depth: p.depth, prev: s.cand })
       }
       const top = st.isMobile ? 58 : 62
-      const out = layoutLabels(items, { x: 4, y: top, w: W - 8, h: H - top - 4 }, [...covers, ...chrome])
+      const out = layoutLabels(items, { x: 4, y: top, w: W - 8, h: H - top - 4 }, [...covers, ...chrome], { x: 0, y: 0, w: W, h: H })
       const shown = new Set<string>()
       for (const o of out) {
         const el = refs.current[o.id]
