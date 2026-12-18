@@ -39,13 +39,14 @@ export function Labels() {
     let covers: Box[] = []
     let chrome: Box[] = []
     // Panel, dok, dan kontrol tampilan menutupi peta; label tidak boleh di bawahnya.
+    // Nama lantai juga dihindari agar hurufnya tidak mengintip di balik label.
     const measure = () => {
       const box = (el: Element) => {
         const r = el.getBoundingClientRect()
         return { x: r.left, y: r.top, w: r.width, h: r.height }
       }
       covers = Array.from(document.querySelectorAll('.sheet, .modal-back')).map(box).filter((b) => b.w > 0 && b.h > 0)
-      chrome = Array.from(document.querySelectorAll('.viewctl, .dock, .tapchip, .tip, .follow-chip, .link-tag2d, .link-tag')).map(box).filter((b) => b.w > 0 && b.h > 0)
+      chrome = Array.from(document.querySelectorAll('.viewctl, .dock, .tapchip, .tip, .follow-chip, .link-tag2d, .link-tag, .floor-name')).map(box).filter((b) => b.w > 0 && b.h > 0)
     }
     const inside = (b: Box, x: number, y: number) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h
     const hideAll = () => {
