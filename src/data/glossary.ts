@@ -1,0 +1,21 @@
+/** Penjelasan singkat istilah yang muncul di log langkah. Kunci dicocokkan sebagai kata utuh. */
+export const GLOSSARY: { term: string; re: RegExp; text: string }[] = [
+  { term: 'ARP', re: /\bARP\b/, text: 'ARP mencari MAC milik sebuah IP di jaringan yang sama: bertanya ke semua (broadcast), pemiliknya menjawab langsung.' },
+  { term: 'MAC', re: /\bMAC\b/, text: 'MAC adalah alamat fisik kartu jaringan. Dipakai untuk satu lompatan di jaringan lokal dan diganti setiap kali lewat router.' },
+  { term: 'TTL', re: /\bTTL\b/, text: 'TTL (time to live) berkurang satu di setiap router. Kalau habis, paket dibuang supaya tidak berputar selamanya.' },
+  { term: 'NAT', re: /\bNAT\b/, text: 'NAT mengganti IP privat menjadi IP publik saat paket keluar ke Internet, lalu mengembalikannya saat balasan masuk.' },
+  { term: 'PAT', re: /\bPAT\b/, text: 'PAT adalah NAT yang ikut mengganti port, sehingga banyak perangkat bisa berbagi satu IP publik.' },
+  { term: 'VLAN', re: /\bVLAN\b/, text: 'VLAN membagi satu switch menjadi beberapa jaringan terpisah. Antar-VLAN harus lewat router.' },
+  { term: 'DNS', re: /\bDNS\b/, text: 'DNS menerjemahkan nama seperti www.example.com menjadi alamat IP, seperti buku kontak.' },
+  { term: 'DHCP', re: /\bDHCP\b/, text: 'DHCP membagikan IP, gateway, dan DNS secara otomatis ke perangkat yang baru tersambung.' },
+  { term: 'APIPA', re: /\bAPIPA\b/, text: 'APIPA adalah alamat 169.254.x.x yang dibuat sendiri oleh perangkat saat tidak ada jawaban DHCP. Tidak punya gateway.' },
+  { term: 'ACL', re: /\bACL\b/, text: 'ACL adalah daftar aturan izinkan atau tolak di router, berdasarkan alamat dan port.' },
+  { term: 'OSPF', re: /\bOSPF\b/, text: 'OSPF membuat router saling bertukar peta jalan dan memilih jalur dengan cost terkecil.' },
+  { term: 'trunk', re: /\btrunk\b/, text: 'Kabel trunk membawa banyak VLAN sekaligus. Setiap frame diberi tag 802.1Q berisi nomor VLAN-nya.' },
+  { term: 'broadcast', re: /\bbroadcast\b/, text: 'Broadcast dikirim ke semua perangkat di satu jaringan, dengan MAC tujuan ff:ff:ff:ff:ff:ff.' },
+  { term: 'flooding', re: /\bflooding\b/, text: 'Flooding terjadi saat switch belum mengenal MAC tujuan: frame dikirim ke semua port di VLAN yang sama.' },
+  { term: 'gateway', re: /\bgateway\b/, text: 'Gateway adalah alamat router di jaringan sendiri, dipakai untuk semua tujuan di luar jaringan itu.' },
+  { term: 'TLS', re: /\bTLS\b/, text: 'TLS mengenkripsi isi koneksi HTTPS setelah browser memeriksa sertifikat server.' },
+  { term: 'SYN', re: /\bSYN\b/, text: 'SYN adalah langkah pertama jabat tangan TCP: permintaan membuka koneksi.' },
+  { term: 'ICMP', re: /\bICMP\b/, text: 'ICMP adalah protokol pesan kendali yang dipakai ping. Tidak memakai port, tetapi nomor ID.' },
+]

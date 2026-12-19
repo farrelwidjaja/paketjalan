@@ -33,6 +33,7 @@ function restoreDevice(net: Net, base: Net, id: string) {
   d.dns = b.dns
   d.vlan = b.vlan
   if (b.ssids) d.ssids = { ...b.ssids }
+  d.ssid = b.ssid
 }
 
 export const SCENARIOS: Scenario[] = [

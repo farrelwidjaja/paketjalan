@@ -1,8 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../state/store.ts'
 import { Sheet } from './Sheet.tsx'
-import { IconSend, IconSwap, IconPause, IconPlay, IconStop, IconFollow, IconCheck, IconAlert } from './icons.tsx'
-import { sendMain, sendBurst, cancelMain, setPaused, flatSteps, player, loadLevel } from '../anim/player.ts'
+import { IconSend, IconSwap, IconPause, IconPlay, IconStop, IconFollow, IconCheck, IconAlert, IconUndo, IconInfo } from './icons.tsx'
+import { sendMain, sendBurst, cancelMain, setPaused, flatSteps, player, loadLevel, stepNext, stepPrev, replayMain, pendingAsk, answerAsk, skipAllAsks, viewTables, type FlatStep } from '../anim/player.ts'
+import { Ask } from './Ask.tsx'
+import { NatRows } from './Tables.tsx'
+import { GLOSSARY } from '../data/glossary.ts'
+import { ITEMS } from '../practice/catalog.ts'
+import { CONCEPTS } from '../data/content.ts'
 import { PACKET_COLOR, TYPE_ORDER, TYPE_PLURAL, LOAD_COLOR } from '../lib/colors.ts'
 import { pathName, KIND_LABEL } from '../sim/engine.ts'
 import { isDocIp } from '../sim/ip.ts'
@@ -164,12 +169,171 @@ function LoadMeter() {
   )
 }
 
+/** Teks langkah dengan istilah yang bisa diklik untuk penjelasan singkat. */
+function TermText({ text }: { text: string }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const parts: (string | { term: string; word: string })[] = []
+  let rest = text
+  const used = new Set<string>()
+  // Tandai kemunculan pertama tiap istilah saja, supaya teks tetap mudah dibaca.
+  for (;;) {
+    let best: { i: number; term: string; word: string } | null = null
+    for (const g of GLOSSARY) {
+      if (used.has(g.term)) continue
+      const m = g.re.exec(rest)
+      if (m && (best === null || m.index < best.i)) best = { i: m.index, term: g.term, word: m[0] }
+    }
+    if (!best) break
+    used.add(best.term)
+    parts.push(rest.slice(0, best.i), { term: best.term, word: best.word })
+    rest = rest.slice(best.i + best.word.length)
+  }
+  parts.push(rest)
+  const def = open ? GLOSSARY.find((g) => g.term === open) : null
+  return (
+    <>
+      <span className="st-text">
+        {parts.map((p, i) =>
+          typeof p === 'string' ? (
+            p
+          ) : (
+            <button key={i} className={`term${open === p.term ? ' on' : ''}`} aria-expanded={open === p.term} onClick={(e) => { e.stopPropagation(); setOpen(open === p.term ? null : p.term) }}>
+              {p.word}
+            </button>
+          ),
+        )}
+      </span>
+      {def && (
+        <span className="term-def" role="note">
+          <b>{def.term}:</b> {def.text}
+        </span>
+      )}
+    </>
+  )
+}
+
+const WHY: Record<StepKind, string> = {
+  start: 'Perangkat membungkus data dengan header IP dan amplop Ethernet sebelum mengirim.',
+  arp: 'Frame di jaringan lokal butuh MAC tujuan. Kalau belum tahu, perangkat harus bertanya dulu lewat ARP.',
+  switch: 'Switch meneruskan frame berdasarkan MAC tujuan dan mencatat MAC pengirim di tabelnya.',
+  ap: 'Access point menyambungkan Wi-Fi dan kabel, dan memetakan SSID ke VLAN.',
+  route: 'Tujuan ada di jaringan lain, jadi router membaca IP tujuan, mengurangi TTL, dan memilih jalan dari tabel routing.',
+  nat: 'IP privat tidak bisa dipakai di Internet, jadi Router Utama menerjemahkan alamat dan port di perbatasan.',
+  dns: 'Komputer butuh alamat IP, bukan nama, jadi nama situs diterjemahkan lewat DNS.',
+  tcp: 'TCP membuka koneksi dulu supaya data sampai utuh dan berurutan.',
+  tls: 'HTTPS mengenkripsi isi koneksi supaya tidak bisa dibaca di tengah jalan.',
+  arrive: 'Paket sudah sampai di perangkat tujuannya untuk tahap ini.',
+  fail: 'Ada hal di jaringan yang menghentikan paket. Penjelasannya memberi tahu penyebab dan cara memperbaikinya.',
+  info: 'Bagian ini diringkas supaya inti perjalanan tetap jelas.',
+}
+
+/** Apa yang berubah di langkah ini: header dan tabel. */
+function changesAt(step: FlatStep, prev: Header | null, net: ReturnType<typeof useApp.getState>['net']): string[] {
+  const out: string[] = []
+  const h = step.hdr
+  if (h && prev) {
+    if (prev.srcIp !== h.srcIp) out.push(`IP asal ${prev.srcIp} menjadi ${h.srcIp}`)
+    if (prev.dstIp !== h.dstIp && prev.proto === h.proto) out.push(`IP tujuan ${prev.dstIp} menjadi ${h.dstIp}`)
+    if (prev.sport !== h.sport && prev.proto === h.proto && h.sport !== undefined) out.push(`port asal ${prev.sport ?? '-'} menjadi ${h.sport}`)
+    if (prev.dport !== h.dport && prev.proto === h.proto && h.dport !== undefined) out.push(`port tujuan ${prev.dport ?? '-'} menjadi ${h.dport}`)
+    if (prev.ttl !== h.ttl && !h.proto.startsWith('ARP') && !prev.proto.startsWith('ARP')) out.push(`TTL ${prev.ttl} menjadi ${h.ttl}`)
+    if ((prev.srcMac !== h.srcMac || prev.dstMac !== h.dstMac) && step.kind === 'route') out.push('MAC asal dan tujuan diganti untuk lompatan berikutnya')
+  }
+  const v = viewTables()
+  for (const k of v.freshNat) {
+    const e = v.rt.nat.find((x) => x.key === k)
+    if (e) out.push(`baris baru di tabel NAT: ${e.inside}:${e.insidePort} ⇄ ${e.outside}:${e.outsidePort}`)
+  }
+  for (const k of v.hitNat) {
+    const e = v.rt.nat.find((x) => x.key === k)
+    if (e) out.push(`baris NAT yang sama dicocokkan: ${e.outside}:${e.outsidePort} kembali ke ${e.inside}:${e.insidePort}`)
+  }
+  for (const k of v.freshArp) {
+    const [dev, ip] = k.split('|')
+    out.push(`cache ARP ${net.devices[dev]?.name ?? dev} mencatat ${ip}`)
+  }
+  return out
+}
+
+/** Kartu pertanyaan prediksi saat paket berhenti sebelum langkah penting. */
+function PredictCard() {
+  useApp((s) => s.log.ask)
+  const st = useApp.getState()
+  const practice = useApp((s) => s.practice)
+  const p = pendingAsk()
+  if (!p) return null
+  const inPractice = !!practice.active && ITEMS.find((x) => x.id === practice.active)?.kind === 'predict'
+  return (
+    <section className="predict" aria-label="Pertanyaan prediksi">
+      <Ask
+        key={p.idx}
+        q={p.q}
+        label={inPractice ? 'Tebak dulu. Jawabanmu dicatat di progres latihan.' : 'Tebak dulu sebelum paket lanjut. Pertanyaan di simulasi bebas tidak memengaruhi skor.'}
+        onDone={(r) => {
+          if (inPractice) st.recordAnswer(p.q, r)
+          st.setFocus(null)
+          answerAsk()
+        }}
+        onSkip={() => {
+          st.setFocus(null)
+          answerAsk()
+        }}
+      />
+      <button
+        className="link-btn"
+        onClick={() => {
+          st.setPref('predict', false)
+          skipAllAsks()
+          st.toast('Mode prediksi dimatikan. Kamu bisa menyalakannya lagi di Pengaturan atau panel Latihan.', 'info')
+        }}
+      >
+        Matikan mode prediksi
+      </button>
+    </section>
+  )
+}
+
+/** Spanduk latihan prediksi yang sedang berjalan. */
+function PracticeBanner() {
+  const st = useApp.getState()
+  const pr = useApp((s) => s.practice)
+  const item = ITEMS.find((x) => x.id === pr.active)
+  if (!item || item.kind !== 'predict') return null
+  const done = pr.justDone === item.id
+  const card = CONCEPTS.find((c) => c.id === item.card)
+  return (
+    <section className={`practice-banner${done ? ' done' : ''}`} role="status">
+      <p className="ask-label">Latihan: {item.title}</p>
+      {done ? (
+        <>
+          <p>
+            <IconCheck size={16} /> Selesai. Skor {String(pr.pts).replace('.', ',')} dari {pr.qs} pertanyaan. Progres tersimpan di browser ini.
+          </p>
+          <div className="actions">
+            {card && (
+              <button className="btn" onClick={() => st.set({ panel: 'concepts', conceptOpen: card.id })}>
+                Bacaan lanjutan: {card.title}
+              </button>
+            )}
+            <button className="btn primary" onClick={() => { st.setPractice({ active: null, justDone: null }); st.set({ panel: 'missions' }) }}>
+              Kembali ke latihan
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="muted small">{item.goal} Paket berhenti di titik penting dan bertanya dulu.</p>
+      )}
+    </section>
+  )
+}
+
 export function SendPanel() {
   const st = useApp.getState()
   const form = useApp((s) => s.form)
   const log = useApp((s) => s.log)
   const prefs = useApp((s) => s.prefs)
   const net = useApp((s) => s.net)
+  useApp((s) => s.rev)
   const steps = useMemo(() => flatSteps(log.trip), [log.trip])
   const shown = steps.slice(0, log.shown)
   const listRef = useRef<HTMLOListElement>(null)
@@ -179,12 +343,13 @@ export function SendPanel() {
     setSel(null)
   }, [log.trip])
   useEffect(() => {
-    const el = listRef.current?.lastElementChild as HTMLElement | null
-    if (el && log.running) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [log.shown, log.running])
+    const el = listRef.current?.querySelector('li.step:last-of-type') as HTMLElement | null
+    if (el && (log.running || log.paused)) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [log.shown, log.running, log.paused])
 
   const send = () => {
     st.setFocus(null)
+    if (st.practice.active && ITEMS.find((x) => x.id === st.practice.active)?.kind === 'predict') st.setPractice({ active: null, justDone: null })
     const t = sendMain(form.src, form.dst, form.kind)
     if (!t.ok && t.fail?.device) st.setFocus({ device: t.fail.device, link: t.fail.link })
     // Tanpa mode ikuti, kamera membingkai asal dan tujuan sekaligus.
@@ -192,12 +357,17 @@ export function SendPanel() {
     else cmd({ type: 'stopFollow' })
   }
   const trip = log.trip
-  const done = trip && !log.running
+  const done = trip && !log.running && !log.stopped
   const selStep = sel !== null ? shown[sel] : null
   const prevHdr = sel !== null ? shown.slice(0, sel).reverse().find((s) => s.hdr)?.hdr : null
+  const cur = shown[shown.length - 1]
+  const curPrevHdr = shown.slice(0, -1).reverse().find((s) => s.hdr)?.hdr ?? null
+  const internetTrip = !!trip && (trip.natUsed || trip.dst === 'internet' || trip.src === 'internet')
+  const asking = log.ask !== null
 
   return (
     <Sheet side="left" label="Kirim paket" title="Kirim paket" icon={<IconSend size={20} />} onClose={() => st.set({ panel: null })}>
+      <PracticeBanner />
       <div className="form two">
         <DeviceSelect label="Dari" value={form.src} onChange={(v) => st.setForm({ src: v })} exclude={form.dst} />
         <button className="icon-btn swap" aria-label="Tukar asal dan tujuan" title="Tukar asal dan tujuan" onClick={() => st.setForm({ src: form.dst, dst: form.src })}>
@@ -246,17 +416,42 @@ export function SendPanel() {
         >
           <IconFollow size={15} /> Ikuti paket
         </button>
-        {log.running && (
-          <>
-            <button className="btn small" onClick={() => setPaused(!log.paused)} aria-label={log.paused ? 'Lanjutkan animasi' : 'Jeda animasi'}>
-              {log.paused ? <IconPlay size={15} /> : <IconPause size={15} />} {log.paused ? 'Lanjut' : 'Jeda'}
-            </button>
-            <button className="btn small danger" onClick={cancelMain}>
-              <IconStop size={15} /> Batal
-            </button>
-          </>
-        )}
+        <button className={`btn small${prefs.predict ? ' on' : ''}`} aria-pressed={prefs.predict} onClick={() => st.setPref('predict', !prefs.predict)} title="Paket berhenti di titik penting dan bertanya dulu">
+          Mode prediksi {prefs.predict ? 'nyala' : 'mati'}
+        </button>
       </div>
+
+      {trip && !log.burst && steps.length > 0 && (
+        <div className="stepbar" role="group" aria-label="Kendali langkah">
+          <span className="step-count" aria-live="polite">
+            Langkah {log.shown} dari {steps.length}
+            {log.stopped ? ' · dihentikan' : done ? ' · selesai' : asking ? ' · menunggu jawaban' : log.paused ? ' · dijeda' : ''}
+          </span>
+          <div className="stepbtns">
+            <button className="btn small" onClick={replayMain} aria-label="Putar ulang dari awal" title="Putar ulang dari awal">
+              <IconUndo size={15} /> <span className="hide-xs">Ulang</span>
+            </button>
+            <button className="btn small" onClick={stepPrev} disabled={log.shown === 0} aria-label="Langkah sebelumnya" title="Langkah sebelumnya">
+              <span aria-hidden>◀</span> <span className="hide-xs">Sebelumnya</span>
+            </button>
+            {log.running && (
+              <button className="btn small" onClick={() => setPaused(!log.paused)} disabled={asking} aria-label={log.paused ? 'Lanjutkan animasi' : 'Jeda animasi'}>
+                {log.paused ? <IconPlay size={15} /> : <IconPause size={15} />} <span className="hide-xs">{log.paused ? 'Lanjut' : 'Jeda'}</span>
+              </button>
+            )}
+            <button className="btn small" onClick={stepNext} disabled={asking || log.shown >= steps.length} aria-label="Langkah berikutnya" title="Langkah berikutnya">
+              <span className="hide-xs">Berikutnya</span> <span aria-hidden>▶</span>
+            </button>
+            {log.running && (
+              <button className="btn small danger" onClick={cancelMain} aria-label="Hentikan paket">
+                <IconStop size={15} /> <span className="hide-xs">Batal</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <PredictCard />
 
       {log.burst && (
         <section className="result">
@@ -270,10 +465,18 @@ export function SendPanel() {
 
       {trip && !log.burst && (
         <>
+          {log.stopped && (
+            <section className="result" role="status">
+              <h3>
+                <IconStop size={18} /> Dihentikan di langkah {log.shown}
+              </h3>
+              <p>Tabel hanya berisi yang sudah terjadi sampai langkah ini. Tekan Ulang untuk memutar dari awal, atau Berikutnya untuk melanjutkan per langkah.</p>
+            </section>
+          )}
           {done && (
             <section className={`result ${trip.ok ? 'ok' : 'bad'}`} role="status">
               <h3>
-                {trip.ok ? <IconCheck size={18} /> : <IconAlert size={18} />} {trip.ok ? 'Berhasil' : 'Gagal'}: {KIND_LABEL[trip.kind]} dari {net.devices[trip.src]?.name} ke {net.devices[trip.dst]?.name}
+                {trip.ok ? <IconCheck size={18} /> : <IconAlert size={18} />} {trip.ok ? 'Berhasil' : trip.fail?.code === 'acl-guest' ? 'Terblokir' : 'Gagal'}: {KIND_LABEL[trip.kind]} dari {net.devices[trip.src]?.name} ke {net.devices[trip.dst]?.name}
               </h3>
               {trip.ok ? (
                 <>
@@ -338,15 +541,59 @@ export function SendPanel() {
               )}
             </section>
           )}
-          {log.running && (
-            <section>
-              <h3>Header paket sekarang</h3>
-              <LiveHeader />
+          {cur && (
+            <section className="now-step" aria-label="Langkah yang sedang tampil">
+              <h3>
+                Langkah {log.shown}: <span className={`badge k-${cur.kind}`}>{STEP_LABEL[cur.kind]}</span> {cur.title}
+              </h3>
+              <dl className="three">
+                <div>
+                  <dt>Apa yang terjadi</dt>
+                  <dd>
+                    <TermText text={cur.text} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>Kenapa</dt>
+                  <dd>{WHY[cur.kind]}</dd>
+                </div>
+                <div>
+                  <dt>Apa yang berubah</dt>
+                  <dd>
+                    {(() => {
+                      const ch = changesAt(cur, curPrevHdr, net)
+                      return ch.length ? (
+                        <ul className="plain">
+                          {ch.map((c) => (
+                            <li key={c}>{c.charAt(0).toUpperCase() + c.slice(1)}.</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        'Tidak ada perubahan header atau tabel di langkah ini.'
+                      )
+                    })()}
+                  </dd>
+                </div>
+              </dl>
             </section>
           )}
           <section>
+            <h3>Header paket di langkah ini</h3>
+            <LiveHeader />
+          </section>
+          <section className="nat-live">
+            <h3>Tabel NAT Router Utama</h3>
+            {internetTrip ? (
+              <NatRows compact />
+            ) : (
+              <p className="muted small nat-empty">
+                <IconInfo size={14} /> {trip.fail?.code === 'acl-guest' ? 'Tidak ada pemetaan NAT. Paket ini diblokir di Router Inti sebelum mencapai Router Utama.' : 'Tidak ada pemetaan NAT untuk paket ini. NAT hanya terjadi saat paket keluar ke Internet lewat Router Utama.'}
+              </p>
+            )}
+          </section>
+          <section>
             <h3>Langkah demi langkah</h3>
-            <p className="muted small">Klik langkah untuk menyorot perangkatnya dan melihat isi header paket di titik itu.</p>
+            <p className="muted small">Klik langkah untuk menyorot perangkatnya dan melihat header paket di titik itu. Klik istilah bergaris untuk penjelasan singkat; posisi langkah tidak berubah.</p>
             <ol className="steps" ref={listRef}>
               {shown.map((s, i) => [
                 (i === 0 || shown[i - 1].leg !== s.leg) && (
@@ -354,23 +601,33 @@ export function SendPanel() {
                     Tahap {s.leg + 1}: {trip.legs[s.leg]?.label}
                   </li>
                 ),
-                <li key={i} className={`step k-${s.kind}${sel === i ? ' on' : ''}`}>
-                  <button
+                <li key={i} className={`step k-${s.kind}${sel === i ? ' on' : ''}${i === shown.length - 1 ? ' now' : ''}`}>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className="step-btn"
                     onClick={() => {
                       setSel(sel === i ? null : i)
                       st.setFocus(sel === i ? null : { device: s.device, link: s.link })
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setSel(sel === i ? null : i)
+                        st.setFocus(sel === i ? null : { device: s.device, link: s.link })
+                      }
                     }}
                     aria-expanded={sel === i}
                   >
                     <span className="badge">{STEP_LABEL[s.kind]}</span>
                     <span className="st-title">{s.title}</span>
-                    <span className="st-text">{s.text}</span>
-                  </button>
+                    <TermText text={s.text} />
+                  </div>
                   {sel === i && selStep?.hdr && <HeaderView hdr={selStep.hdr} prev={prevHdr} />}
                 </li>,
               ])}
             </ol>
-            {log.running && <p className="muted small typing">Paket sedang berjalan…</p>}
+            {log.running && !log.paused && <p className="muted small typing">Paket sedang berjalan…</p>}
           </section>
           <p className="muted small">
             MAC berganti setiap kali paket melewati router, karena router membuat frame baru untuk lompatan berikutnya. Di dalam jaringan lokal IP asal dan tujuan tetap sama. NAT di Router Utama mengganti IP dan port asal privat menjadi IP publik saat keluar ke Internet, lalu mengembalikannya saat balasan masuk.
@@ -380,7 +637,7 @@ export function SendPanel() {
           </button>
         </>
       )}
-      {!trip && <p className="muted">Pilih asal, tujuan, dan jenis paket, lalu tekan Kirim paket. Kamu akan melihat paket berjalan dan penjelasan tiap langkahnya.</p>}
+      {!trip && <p className="muted">Pilih asal, tujuan, dan jenis paket, lalu tekan Kirim paket. Kamu akan melihat paket berjalan dan penjelasan tiap langkahnya. Dengan mode prediksi, paket berhenti di titik penting dan bertanya dulu.</p>}
     </Sheet>
   )
 }

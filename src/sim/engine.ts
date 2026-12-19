@@ -1,12 +1,16 @@
 import { VLANS, INTERNET, INTRANET_NAME, DNS_SERVER } from './topology.ts'
 import { cidr, inNet, intToIp, ipToInt, isApipa, isPrivate, sameSubnet, prefixToMask } from './ip.ts'
-import type { Device, Failure, Header, Leg, Link, Net, PacketKind, RouterIf, Seg, Trip } from './types.ts'
+import type { Device, Failure, Header, Leg, Link, Net, PacketKind, RouterIf, Seg, TableEvent, Trip } from './types.ts'
 
 /* ------------------------------------------------------------------ */
 /* Runtime: tabel MAC, cache ARP, tabel NAT. Tidak disimpan permanen.  */
 /* ------------------------------------------------------------------ */
 
 export interface NatEntry {
+  /** Kunci pemetaan: dalam lalu luar. */
+  key: string
+  /** Aktif selama alurnya berjalan, Selesai setelah alurnya tuntas. */
+  state: 'aktif' | 'selesai'
   inside: string
   insidePort?: number
   outside: string
@@ -40,6 +44,51 @@ export function clearRuntime(rt: Runtime) {
   rt.arp = {}
   rt.nat = []
   rt.dns = {}
+  // Penghitung port ikut kembali ke awal, jadi skenario yang sama memberi port yang sama.
+  rt.port = 0
+}
+
+export function cloneRuntime(rt: Runtime): Runtime {
+  const mac: Runtime['mac'] = {}
+  for (const [k, v] of Object.entries(rt.mac)) mac[k] = { ...v }
+  const arp: Runtime['arp'] = {}
+  for (const [k, v] of Object.entries(rt.arp)) arp[k] = { ...v }
+  return { mac, arp, nat: rt.nat.map((e) => ({ ...e })), dns: { ...rt.dns }, port: rt.port }
+}
+
+export const natKey = (inside: string, insidePort: number | undefined, outside: string, outsidePort: number | undefined) =>
+  `${inside}:${insidePort ?? '-'}>${outside}:${outsidePort ?? '-'}`
+
+/** Terapkan satu perubahan tabel ke runtime. */
+export function applyEvent(rt: Runtime, ev: TableEvent, now = 0) {
+  if (ev.t === 'arp') (rt.arp[ev.dev] ||= {})[ev.ip] = { mac: ev.mac, t: now }
+  else if (ev.t === 'dns') rt.dns[ev.name] = { ip: ev.ip, t: now }
+  else if (ev.t === 'nat') {
+    rt.nat = rt.nat.filter((e) => e.key !== ev.key)
+    rt.nat.unshift({ key: ev.key, state: 'aktif', inside: ev.inside, insidePort: ev.insidePort, outside: ev.outside, outsidePort: ev.outsidePort, proto: ev.proto, dest: ev.dest, destPort: ev.destPort, t: now })
+    rt.nat.length = Math.min(rt.nat.length, 10)
+  } else if (ev.t === 'nat-hit') {
+    const e = rt.nat.find((x) => x.key === ev.key)
+    if (e) e.t = now
+  } else if (ev.t === 'nat-end') {
+    const e = rt.nat.find((x) => x.key === ev.key)
+    if (e) e.state = 'selesai'
+  }
+}
+
+/** Terapkan seluruh perjalanan sekaligus (dipakai uji dan kiriman banyak paket). */
+export function applyTrip(rt: Runtime, trip: Trip, now = 0) {
+  for (const l of trip.legs) {
+    for (const s of l.segs) applyLearn(rt, s, now)
+    for (const e of l.events ?? []) applyEvent(rt, e.ev, now)
+  }
+}
+
+/** Catat perubahan tabel yang terjadi saat langkah ke-`step` leg ini tampil, lalu terapkan ke runtime kerja. */
+function rec(ctx: Ctx, leg: Leg, step: number, ev: TableEvent) {
+  if (ctx.dry) return
+  ;(leg.events ||= []).push({ step, ev })
+  applyEvent(ctx.rt, ev, ctx.now)
 }
 
 export function applyLearn(rt: Runtime, seg: Seg, now: number) {
@@ -821,8 +870,7 @@ function arpStep(
   path: L2Result,
 ) {
   const { net, rt } = ctx
-  const c = (rt.arp[who] ||= {})
-  const hit = c[ip]
+  const hit = rt.arp[who]?.[ip]
   if (hit && hit.mac === owner.mac) {
     // Router memakai cache-nya diam-diam; cukup tampilkan untuk perangkat pengirim.
     if (isRouter(net.devices[who])) return
@@ -856,9 +904,11 @@ function arpStep(
     hdr: repHdr,
     text: `${nm(net, owner.dev)} menjawab langsung (unicast) ke ${nm(net, who)}: "Saya pemilik ${ip}, MAC saya ${owner.mac}." ${nm(net, owner.dev)} juga mencatat ${askerIp} = ${askerMac} di cache ARP-nya.`,
   })
+  const repStep = leg.steps.length - 1
   pushL2(ctx, leg, reversePath(path), repHdr, vlan, 'arp-rep')
-  c[ip] = { mac: owner.mac, t: ctx.now }
-  ;(rt.arp[owner.dev] ||= {})[askerIp] = { mac: askerMac, t: ctx.now }
+  // Pemilik mencatat penanya saat menjawab; penanya baru mencatat setelah jawaban benar-benar tiba.
+  rec(ctx, leg, repStep, { t: 'arp', dev: owner.dev, ip: askerIp, mac: askerMac })
+  rec(ctx, leg, leg.steps.length, { t: 'arp', dev: who, ip, mac: owner.mac })
   leg.steps.push({
     kind: 'arp',
     device: who,
@@ -871,6 +921,7 @@ function arpStep(
 function findOwnerOnSegment(ctx: Ctx, from: string, firstLink: string | null, vlan: number | undefined, ip: string) {
   const { net } = ctx
   const owners = ownersOf(net, ip)
+  const hits: { owner: Owner; path: L2Result }[] = []
   for (const o of owners) {
     const p = l2Path(net, from, firstLink, vlan, { dev: o.dev, link: o.iface?.link })
     if (p) {
@@ -880,10 +931,25 @@ function findOwnerOnSegment(ctx: Ctx, from: string, firstLink: string | null, vl
       if (isEndHost(od) || isBridge(od)) {
         if (hostVlan(net, od) !== vlan) continue
       }
-      return { owner: o, path: p }
+      hits.push({ owner: o, path: p })
     }
   }
+  // Dua perangkat di satu jaringan memakai IP yang sama: ARP mendapat dua jawaban.
+  const devs = [...new Set(hits.map((h) => h.owner.dev))]
+  if (devs.length > 1) return { ...hits[0], conflict: devs }
+  if (hits.length) return hits[0]
   return { owners }
+}
+
+function conflictFail(net: Net, ip: string, devs: string[]): Failure {
+  const names = devs.map((d) => nm(net, d))
+  return fail(
+    'ip-conflict',
+    'IP dipakai dua perangkat',
+    `${names[0]} dan ${names[1]} sama-sama memakai ${ip}. Saat ditanya lewat ARP "siapa pemilik ${ip}?", keduanya menjawab, jadi paket bisa diantar ke perangkat yang salah dan balasannya tidak sampai.`,
+    `Beri salah satu perangkat IP lain yang belum dipakai, atau kembalikan ke DHCP supaya alamatnya dibagikan otomatis.`,
+    devs[1],
+  )
 }
 
 function explainUnreachable(ctx: Ctx, from: string, firstLink: string | null, vlan: number | undefined, ip: string, role: 'gateway' | 'tujuan' | 'next'): Failure {
@@ -1046,6 +1112,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
     if (!('path' in found) || !found.path) {
       return done(explainUnreachable(ctx, fd.id, null, vlan, nextHop, same ? 'tujuan' : 'gateway'), fd.id)
     }
+    if ('conflict' in found && found.conflict) return done(conflictFail(net, nextHop, found.conflict), found.conflict[1])
     if (stormHit(net, found.path)) return done(stormFail(net))
     arpStep(ctx, leg, fd.id, nextHop, found.owner!, vlan, c.ip, macOfHost(fd), found.path)
     const hdr: Header = { ...hdr0, dstMac: found.owner!.mac }
@@ -1092,13 +1159,14 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
         const before = portTxt(pos.hdr.dstIp, pos.hdr.dport)
         const after = portTxt(m.inside, m.insidePort)
         pos = { ...pos, hdr: { ...pos.hdr, dstIp: m.inside, dport: m.insidePort, nat: `${before} → ${after}` } }
+        rec(ctx, leg, leg.steps.length, { t: 'nat-hit', key: natKey(m.inside, m.insidePort, m.outside, m.outsidePort) })
         leg.steps.push({
           kind: 'nat',
           device: here.id,
           at: leg.segs.length,
           hdr: pos.hdr,
           title: 'NAT menerjemahkan balik',
-          text: `${here.name} mencari ${before} di tabel NAT dan menemukan pasangannya ${after}. IP dan port tujuan diganti kembali ke alamat privat, lalu paket diteruskan ke dalam.`,
+          text: `Balasan tiba untuk ${before}. ${here.name} mencocokkannya dengan baris yang sama di tabel NAT (tidak membuat baris baru) dan menemukan pemiliknya ${after}. IP dan port tujuan diganti kembali ke alamat privat, lalu paket diteruskan ke dalam.`,
         })
         // lanjut ke routing ke dalam
       } else {
@@ -1192,22 +1260,22 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
         const after = portTxt(m.outside, m.outsidePort)
         hdr = { ...hdr, srcIp: m.outside, sport: m.outsidePort, nat: `${before} → ${after}` }
         leg.natUsed = true
+        const key = natKey(m.inside, m.insidePort, m.outside, m.outsidePort)
         if (!old) {
           flow.nat = m
-          if (!ctx.dry) {
-            ctx.rt.nat.unshift({ inside: m.inside, insidePort: m.insidePort, outside: m.outside, outsidePort: m.outsidePort, proto, dest: pos.hdr.dstIp, destPort: pos.hdr.dport, t: ctx.now })
-            ctx.rt.nat.length = Math.min(ctx.rt.nat.length, 10)
-          }
+          rec(ctx, leg, leg.steps.length, { t: 'nat', key, inside: m.inside, insidePort: m.insidePort, outside: m.outside, outsidePort: m.outsidePort, proto, dest: pos.hdr.dstIp, destPort: pos.hdr.dport })
+        } else {
+          rec(ctx, leg, leg.steps.length, { t: 'nat-hit', key })
         }
         leg.steps.push({
           kind: 'nat',
           device: r.id,
           at: leg.segs.length,
           hdr,
-          title: old ? 'NAT memakai catatan yang sama' : 'NAT/PAT: IP privat jadi IP publik',
+          title: old ? `${r.name} memakai pemetaan NAT yang sama` : `${r.name} membuat pemetaan NAT sekarang`,
           text: old
-            ? `Paket ini bagian dari percakapan yang sama, jadi ${r.name} memakai lagi pasangan di tabel NAT: ${before} keluar sebagai ${after}.`
-            : `Sebelum keluar ke Internet, ${r.name} mengganti alamat asal ${before} (IP privat + ${proto.startsWith('ICMP') ? 'nomor ID ICMP' : 'port sementara'}) menjadi ${after} (IP publik + ${proto.startsWith('ICMP') ? 'ID' : 'port'} hasil pemetaan), lalu mencatat pasangan ini di tabel NAT. Karena port ikut diterjemahkan (PAT), banyak perangkat bisa berbagi satu IP publik. Di dalam jaringan lokal IP-nya tetap sama; yang berubah hanya saat keluar ke Internet dan saat balasan masuk.`,
+            ? `Paket ini bagian dari percakapan yang sama, jadi ${r.name} memakai lagi baris yang sudah ada di tabel NAT: ${before} keluar sebagai ${after}. Tidak ada baris baru.`
+            : `Paket baru saja tiba di ${r.name}, router perbatasan ke Internet. Tepat di langkah ini ${r.name} mengganti alamat asal ${before} (IP privat + ${proto.startsWith('ICMP') ? 'nomor ID ICMP' : 'port sementara'}) menjadi ${after} (IP publik + ${proto.startsWith('ICMP') ? 'ID' : 'port'} hasil pemetaan), lalu menulis pasangan ini sebagai baris baru di tabel NAT. Karena port ikut diterjemahkan (PAT), banyak perangkat bisa berbagi satu IP publik. Tujuan ${portTxt(pos.hdr.dstIp, pos.hdr.dport)} tidak berubah.`,
         })
       }
     }
@@ -1234,6 +1302,7 @@ function planLeg(ctx: Ctx, from: string, dstIp: string, protoKey: string, label:
     if (!('path' in found) || !found.path) {
       return done(explainUnreachable(ctx, r.id, egress.link, vlan, nextHop, route.type === 'C' ? 'tujuan' : 'next'), r.id)
     }
+    if ('conflict' in found && found.conflict) return done(conflictFail(net, nextHop, found.conflict), found.conflict[1])
     if (stormHit(net, found.path)) return done(stormFail(net))
     arpStep(ctx, leg, r.id, nextHop, found.owner!, vlan, egress.ip, egress.mac, found.path)
     hdr = { ...hdr, srcMac: egress.mac, dstMac: found.owner!.mac }
@@ -1254,6 +1323,26 @@ export const KIND_LABEL: Record<PacketKind, string> = {
   chat: 'Chat/Pesan',
 }
 
+/**
+ * Pemetaan NAT dianggap selesai saat langkah terakhir dari tahap yang terakhir memakainya
+ * (biasanya balasan yang sampai ke perangkat asal). Bila perjalanan gagal di tengah,
+ * pemetaan selesai di langkah terakhir perjalanan.
+ */
+function markNatEnds(trip: Trip) {
+  const lastUse: Record<string, number> = {}
+  trip.legs.forEach((l, li) => {
+    for (const e of l.events ?? []) if (e.ev.t === 'nat' || e.ev.t === 'nat-hit') lastUse[e.ev.key] = li
+  })
+  for (const [key, li] of Object.entries(lastUse)) {
+    let leg = trip.legs[li]
+    // Kalau tahap itu bukan tahap balasan yang tuntas, pemetaan tetap aktif sampai akhir perjalanan.
+    const isReplyDone = leg.ok && (leg.kind === 'reply' || leg.kind === 'dns' || leg.kind === 'tcp' || leg.kind === 'tls') && (leg.events ?? []).some((e) => e.ev.t === 'nat-hit' && e.ev.key === key && leg.steps[e.step]?.kind === 'nat' && leg.steps[e.step]?.title === 'NAT menerjemahkan balik')
+    if (!isReplyDone) leg = trip.legs[trip.legs.length - 1]
+    if (!leg || leg.steps.length === 0) continue
+    ;(leg.events ||= []).push({ step: leg.steps.length - 1, ev: { t: 'nat-end', key } })
+  }
+}
+
 function arriveStep(leg: Leg, dev: string, title: string, text: string) {
   const last = leg.segs[leg.segs.length - 1]
   leg.steps.push({ kind: 'arrive', device: dev, at: leg.segs.length, hdr: last?.hdr, title, text })
@@ -1267,7 +1356,10 @@ function failTrip(trip: Trip, f: Failure, device?: string) {
   return trip
 }
 
-export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: PacketKind, now = 0, dry = false): Trip {
+export function planTrip(net: Net, rtIn: Runtime, src: string, dst: string, kind: PacketKind, now = 0, dry = false): Trip {
+  // Perencanaan memakai salinan tabel. Tabel asli tidak berubah di sini; perubahan dicatat
+  // sebagai peristiwa per langkah dan baru tampil saat langkahnya benar-benar terjadi.
+  const rt = dry ? rtIn : cloneRuntime(rtIn)
   const ctx: Ctx = { net, rt, dry, now }
   const trip: Trip = { kind, src, dst, legs: [], ok: false, hops: 0, path: [], ms: 0, natUsed: false, usedBackup: false, routers: [] }
   const sd = net.devices[src]
@@ -1299,6 +1391,9 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
     }
     trip.ms = Math.round(trip.legs.reduce((a, l) => a + l.ms, 0) * 10) / 10
     trip.natUsed = trip.legs.some((l) => l.natUsed)
+    markNatEnds(trip)
+    // Port sementara terus bertambah antar pengiriman, seperti perangkat sungguhan.
+    if (!dry) rtIn.port = rt.port
     trip.usedBackup = trip.legs.some((l) => l.segs.some((s) => net.links[s.link]?.role === 'cadangan'))
     trip.routers = [...new Set(trip.legs.flatMap((l) => l.segs.map((s) => s.to)).filter((x) => net.devices[x] && isRouter(net.devices[x])))]
     return trip
@@ -1367,7 +1462,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
             device: dnsDev.id,
             at: q.leg.segs.length,
             title: `${dnsDev.name} tidak tahu ${name}`,
-            text: `${dnsDev.name} hanya tahu nama-nama kantor. Untuk ${name} ia bertanya ke DNS publik ${INTERNET.dns} di Internet, lewat switch, Router Inti, Router Utama (NAT), lalu Internet.`,
+            text: `${dnsDev.name} hanya tahu nama-nama kantor. Untuk ${name} ia mengirim pertanyaan baru ke DNS publik ${INTERNET.dns} di Internet. Pertanyaan itu berjalan lewat switch, Router Inti, lalu Router Utama sebelum keluar ke Internet.`,
           })
           ctx.flow = newFlow(ctx, 53)
           const fq = run(dnsDev.id, INTERNET.dns, 'dns', `DNS kantor bertanya ke DNS publik`, 'dns')
@@ -1384,7 +1479,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
             return null
           }
           arriveStep(fr.leg, dnsDev.id, 'DNS kantor mendapat jawaban', `${dnsDev.name} menerima jawaban ${name} = ${ip} dan menyimpannya di cache DNS supaya pertanyaan berikutnya bisa langsung dijawab.`)
-          if (!ctx.dry) rt.dns[name] = { ip, t: now }
+          rec(ctx, fr.leg, fr.leg.steps.length - 1, { t: 'dns', name, ip })
           ctx.flow = clientFlow
         }
         note = `${dnsDev.name} menjawab ${from === dnsDev.id ? '' : `${fd.name} `}dengan ${name} = ${ip}.`
@@ -1395,6 +1490,7 @@ export function planTrip(net: Net, rt: Runtime, src: string, dst: string, kind: 
     }
     const back = run(q.end!, ctx.flow?.nat ? ctx.flow.nat.outside : (c?.ip ?? ''), 'dnsr', 'Jawaban DNS', 'dns', dnsDev.type === 'internet' ? INTERNET.dns : undefined)
     if (!back.leg.ok) return null
+    if (dnsDev.type === 'server' && name !== INTRANET_NAME) for (const e of back.leg.events ?? []) e.step++
     if (dnsDev.type === 'server' && name !== INTRANET_NAME) back.leg.steps.unshift({ kind: 'dns', device: dnsDev.id, at: 0, title: `DNS: ${name} = ${ip}`, text: `${note} DNS bekerja seperti buku kontak: kita ingat nama, komputer butuh nomor.` })
     return ip
   }

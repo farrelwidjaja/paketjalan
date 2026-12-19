@@ -278,7 +278,7 @@ export function ViewControls({ webgl }: { webgl: boolean }) {
 const TOOLS = [
   { id: 'send', label: 'Kirim paket', short: 'Kirim', Icon: IconSend },
   { id: 'faults', label: 'Mode gangguan', short: 'Gangguan', Icon: IconAlert },
-  { id: 'missions', label: 'Misi', short: 'Misi', Icon: IconFlag },
+  { id: 'missions', label: 'Latihan dan misi', short: 'Latihan', Icon: IconFlag },
   { id: 'tour', label: 'Tur', short: 'Tur', Icon: IconCompass },
   { id: 'quiz', label: 'Kuis', short: 'Kuis', Icon: IconQuiz },
   { id: 'concepts', label: 'Kartu konsep', short: 'Konsep', Icon: IconBook },
@@ -289,6 +289,7 @@ export function Dock() {
   const panel = useApp((s) => s.panel)
   const st = useApp.getState()
   const missions = useApp((s) => s.missions)
+  const practice = useApp((s) => s.practice.active)
   return (
     <nav className="dock" aria-label="Alat simulasi">
       {TOOLS.map(({ id, label, short, Icon }) => {
@@ -316,7 +317,7 @@ export function Dock() {
           >
             <Icon size={20} />
             <span>{short}</span>
-            {id === 'missions' && missions.active && <i className="pip" aria-hidden />}
+            {id === 'missions' && (missions.active || practice) && <i className="pip" aria-hidden />}
           </button>
         )
       })}
@@ -330,14 +331,31 @@ export function Dock() {
 export function FollowChip() {
   const running = useApp((s) => s.log.running)
   const follow = useApp((s) => s.prefs.followPacket)
+  const ask = useApp((s) => s.log.ask)
   const st = useApp.getState()
-  if (!running) return null
+  if (!running || ask !== null) return null
   return (
     <div className="follow-chip" role="status">
       <IconFollow size={16} />
       <span>{follow ? 'Kamera mengikuti paket' : 'Kamera tidak mengikuti paket'}</span>
       <button className="btn small" onClick={() => st.setPref('followPacket', !follow)}>
         {follow ? 'Berhenti mengikuti' : 'Ikuti paket'}
+      </button>
+    </div>
+  )
+}
+
+/** Pertanyaan prediksi menunggu jawaban saat panel Kirim paket tertutup. */
+export function PredictChip() {
+  const ask = useApp((s) => s.log.ask)
+  const panel = useApp((s) => s.panel)
+  if (ask === null || panel === 'send') return null
+  return (
+    <div className="follow-chip predict-chip" role="status">
+      <IconQuiz size={16} />
+      <span>Paket berhenti: ada pertanyaan prediksi</span>
+      <button className="btn primary small" onClick={() => useApp.getState().set({ panel: 'send', selected: useApp.getState().isNarrow ? null : useApp.getState().selected })}>
+        Jawab
       </button>
     </div>
   )

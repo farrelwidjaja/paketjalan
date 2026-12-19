@@ -3,10 +3,11 @@ import { useApp } from './state/store.ts'
 import { startPlayer } from './anim/player.ts'
 import { View2D } from './view2d/View2D.tsx'
 import { Labels } from './ui/Labels.tsx'
-import { TopBar, ViewControls, Dock, TapChip, Toasts, Tip, FollowChip } from './ui/Chrome.tsx'
+import { TopBar, ViewControls, Dock, TapChip, Toasts, Tip, FollowChip, PredictChip } from './ui/Chrome.tsx'
 import { DevicePanel } from './ui/DevicePanel.tsx'
 import { SendPanel } from './ui/SendPanel.tsx'
-import { FaultPanel, MissionPanel, QuizPanel, ConceptPanel } from './ui/ToolPanels.tsx'
+import { FaultPanel, QuizPanel, ConceptPanel } from './ui/ToolPanels.tsx'
+import { PracticePanel } from './ui/PracticePanel.tsx'
 import { TourCard, BuildPanel } from './ui/TourAndBuild.tsx'
 import { SettingsModal, HelpModal, AboutModal, DeviceListModal, TablesModal } from './ui/Modals.tsx'
 import { cmd } from './lib/bus.ts'
@@ -136,7 +137,7 @@ export default function App() {
       <Tip />
       {showTool && panel === 'send' && <SendPanel />}
       {showTool && panel === 'faults' && <FaultPanel />}
-      {showTool && panel === 'missions' && <MissionPanel />}
+      {showTool && panel === 'missions' && <PracticePanel />}
       {showTool && panel === 'quiz' && <QuizPanel />}
       {showTool && panel === 'concepts' && <ConceptPanel />}
       {showTool && panel === 'build' && <BuildPanel />}
@@ -144,6 +145,7 @@ export default function App() {
       <DevicePanel />
       <TapChip />
       <FollowChip />
+      <PredictChip />
       <Dock />
       <Toasts />
       {settingsOpen && <SettingsModal webgl={webgl} />}

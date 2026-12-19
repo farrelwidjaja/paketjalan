@@ -1,10 +1,14 @@
 import { create } from 'zustand'
 import { initialNet, cloneNet } from '../sim/topology.ts'
-import { newRuntime, renewLease, clearRuntime } from '../sim/engine.ts'
+import { renewLease, clearRuntime } from '../sim/engine.ts'
+import { RT, editTables } from './tables.ts'
 import type { Net, PacketKind, Trip } from '../sim/types.ts'
 import { MISSIONS, type MissionFlags } from '../sim/missions.ts'
 import { restoreNormal } from '../sim/scenarios.ts'
 import { load, save } from '../lib/persist.ts'
+import { loadProgress, saveProgress, withAnswer, withDone, emptyProgress, type Progress } from '../practice/progress.ts'
+import type { AskQ, AskResult } from '../practice/types.ts'
+import { ITEMS } from '../practice/catalog.ts'
 
 export type Quality = 'auto' | 'low' | 'mid' | 'high'
 export type ToolPanel = 'send' | 'faults' | 'missions' | 'tour' | 'quiz' | 'concepts' | 'build' | null
@@ -23,6 +27,8 @@ export interface Prefs {
   speed: number
   hideHelp: boolean
   tipDismissed: boolean
+  /** Mode prediksi: paket berhenti di titik penting dan bertanya dulu. */
+  predict: boolean
   /** Versi preferensi, untuk memperbarui nilai bawaan lama. */
   v?: number
 }
@@ -40,7 +46,8 @@ const DEFAULT_PREFS: Prefs = {
   speed: 1,
   hideHelp: false,
   tipDismissed: false,
-  v: 2,
+  predict: true,
+  v: 3,
 }
 
 function loadPrefs(): Prefs {
@@ -51,6 +58,11 @@ function loadPrefs(): Prefs {
     p.followPacket = true
     p.v = 2
   }
+  if ((p.v ?? 1) < 3) {
+    // Versi 3: mode prediksi menyala secara bawaan.
+    p.predict = true
+    p.v = 3
+  }
   return p
 }
 
@@ -58,6 +70,12 @@ export interface LogState {
   trip: Trip | null
   /** Jumlah langkah (gabungan semua leg) yang sudah tampil. */
   shown: number
+  /** Jumlah segmen yang sudah selesai dianimasikan. */
+  seg: number
+  /** Dihentikan pengguna sebelum sampai. */
+  stopped: boolean
+  /** Langkah yang sedang menunggu jawaban pertanyaan prediksi. */
+  ask: number | null
   running: boolean
   paused: boolean
   /** Hasil kirim banyak paket. */
@@ -70,6 +88,14 @@ interface MissionState {
   active: string | null
   hint: number
   flags: MissionFlags
+  justDone: string | null
+}
+
+export interface PracticeState {
+  active: string | null
+  /** Poin dan jumlah soal di latihan yang sedang berjalan. */
+  pts: number
+  qs: number
   justDone: string | null
 }
 
@@ -105,6 +131,10 @@ interface AppState {
   form: { src: string; dst: string; kind: PacketKind }
   log: LogState
   missions: MissionState
+  practice: PracticeState
+  progress: Progress
+  /** Kartu konsep yang dibuka saat panel kartu konsep tampil. */
+  conceptOpen: string | null
   tour: TourState
   toasts: Toast[]
   build: { connectFrom: string | null; mode: 'move' | 'connect' }
@@ -132,6 +162,11 @@ interface AppState {
   stopMission: () => void
   missionTrip: (t: Trip) => void
   setMission: (m: Partial<MissionState>) => void
+  setPractice: (p: Partial<PracticeState>) => void
+  recordAnswer: (q: AskQ, r: AskResult) => void
+  completeItem: (id: string, pts?: number, of?: number) => void
+  practiceTrip: (t: Trip) => void
+  resetProgress: () => void
   setTour: (t: Partial<TourState>) => void
   setBuild: (b: Partial<AppState['build']>) => void
   set: (p: Partial<AppState>) => void
@@ -155,9 +190,9 @@ function migrateNet(n: Net): Net {
 const savedBase = load<Net | null>('topologi', null)
 const startBase = savedBase && savedBase.devices && savedBase.links ? migrateNet(savedBase) : initialNet()
 
-export const RT = newRuntime()
+export { RT }
 
-const EMPTY_LOG: LogState = { trip: null, shown: 0, running: false, paused: false, selectedStep: null }
+const EMPTY_LOG: LogState = { trip: null, shown: 0, seg: 0, stopped: false, ask: null, running: false, paused: false, selectedStep: null }
 let toastId = 1
 
 export const useApp = create<AppState>((set, get) => ({
@@ -179,6 +214,9 @@ export const useApp = create<AppState>((set, get) => ({
   log: EMPTY_LOG,
   missions: { done: load<Record<string, boolean>>('misi', {}), active: null, hint: 0, flags: {}, justDone: null },
   tour: { active: false, index: 0, paused: false },
+  practice: { active: null, pts: 0, qs: 0, justDone: null },
+  progress: loadProgress(),
+  conceptOpen: null,
   toasts: [],
   build: { connectFrom: null, mode: 'move' },
   effQuality: 'mid',
@@ -220,12 +258,12 @@ export const useApp = create<AppState>((set, get) => ({
   resetTopology: () => {
     const fresh = initialNet()
     save('topologi', null)
-    clearRuntime(RT)
+    editTables(clearRuntime)
     set((s) => ({ base: fresh, net: cloneNet(fresh), rev: s.rev + 1, selected: null }))
   },
   replaceBase: (n) => {
     save('topologi', n)
-    clearRuntime(RT)
+    editTables(clearRuntime)
     const net = cloneNet(n)
     for (const id of Object.keys(net.devices)) if (net.devices[id].ipMode === 'dhcp') renewLease(net, id)
     set((s) => ({ base: n, net, rev: s.rev + 1, selected: null }))
@@ -241,7 +279,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (!m) return
     const { net, base } = get()
     restoreNormal(net, base)
-    RT.arp = {}
+    editTables((rt) => {
+      rt.arp = {}
+    })
     m.start?.(net)
     set((s) => ({
       rev: s.rev + 1,
@@ -262,12 +302,41 @@ export const useApp = create<AppState>((set, get) => ({
       const all = { ...missions.done, [m.id]: true }
       save('misi', all)
       set({ missions: { ...missions, done: all, flags, justDone: m.id } })
+      get().completeItem(m.id)
       get().toast(`Misi selesai: ${m.title}`, 'ok')
     } else {
       set({ missions: { ...missions, flags } })
     }
   },
   setMission: (m) => set((s) => ({ missions: { ...s.missions, ...m } })),
+  setPractice: (p) => set((s) => ({ practice: { ...s.practice, ...p } })),
+  recordAnswer: (q, r) => {
+    const progress = withAnswer(get().progress, q, r)
+    saveProgress(progress)
+    const pr = get().practice
+    set({ progress, practice: pr.active && !r.skipped ? { ...pr, pts: pr.pts + r.points, qs: pr.qs + 1 } : pr })
+  },
+  completeItem: (id, pts, of) => {
+    const item = ITEMS.find((x) => x.id === id)
+    let progress = withDone(get().progress, id, pts, of)
+    if (item) progress = { ...progress, tried: { ...progress.tried, [item.level]: true } }
+    saveProgress(progress)
+    set((s) => ({ progress, practice: s.practice.active === id ? { ...s.practice, justDone: id } : s.practice }))
+  },
+  practiceTrip: (t) => {
+    const pr = get().practice
+    const item = ITEMS.find((x) => x.id === pr.active)
+    if (!item || item.kind !== 'predict' || !item.trip) return
+    if (t.src !== item.trip.src || t.dst !== item.trip.dst || t.kind !== item.trip.kind) return
+    get().completeItem(item.id, pr.pts, pr.qs)
+    get().toast(`Latihan selesai: ${item.title}`, 'ok')
+  },
+  resetProgress: () => {
+    saveProgress(emptyProgress())
+    save('misi', {})
+    save('kuis-terbaik', null)
+    set((s) => ({ progress: emptyProgress(), missions: { ...s.missions, done: {} }, practice: { active: null, pts: 0, qs: 0, justDone: null } }))
+  },
   setTour: (t) => set((s) => ({ tour: { ...s.tour, ...t } })),
   setBuild: (b) => set((s) => ({ build: { ...s.build, ...b } })),
   set: (p) => set(p),

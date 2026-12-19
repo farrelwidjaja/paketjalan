@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useApp, RT } from '../state/store.ts'
+import { useApp } from '../state/store.ts'
+import { editTables } from '../state/tables.ts'
 import { Sheet } from './Sheet.tsx'
 import { DeviceIcon, IconPower, IconSend, IconLink, IconUnlink, IconTrash } from './icons.tsx'
 import { DEVICE_COLOR, TYPE_LABEL } from '../lib/colors.ts'
@@ -10,7 +11,7 @@ import { prefixToMask, isValidIp, isNetOrBroadcast, sameSubnet, inNet, isApipa }
 import { deviceIssue } from '../lib/status.ts'
 import { cmd } from '../lib/bus.ts'
 import type { Device, Net } from '../sim/types.ts'
-import { AclRules, ArpCache, BackupLinks, DesignNotes, NatRows } from './Tables.tsx'
+import { AclRules, ArpCache, BackupLinks, DesignNotes, NatRows, useTableView } from './Tables.tsx'
 
 const SERVICE_INFO: Record<string, { name: string; port: string; text: string }> = {
   web: { name: 'Website (HTTP/HTTPS)', port: 'TCP 80 dan 443', text: 'Menyajikan halaman intranet.kantor.internal.' },
@@ -392,7 +393,8 @@ function RouterTables({ d, net }: { d: Device; net: Net }) {
 }
 
 function MacTable({ d, net }: { d: Device; net: Net }) {
-  const t = RT.mac[d.id] ?? {}
+  const view = useTableView()
+  const t = view.rt.mac[d.id] ?? {}
   const rows = Object.entries(t)
   const byMac: Record<string, string> = {}
   for (const x of Object.values(net.devices)) {
@@ -429,7 +431,9 @@ function MacTable({ d, net }: { d: Device; net: Net }) {
       <button
         className="btn small ghost"
         onClick={() => {
-          RT.mac[d.id] = {}
+          editTables((rt) => {
+            rt.mac[d.id] = {}
+          })
           useApp.getState().bump()
         }}
       >

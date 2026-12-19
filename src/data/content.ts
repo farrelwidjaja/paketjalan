@@ -1,3 +1,4 @@
+import type { ConceptId } from '../practice/types.ts'
 import type { DeviceType, PacketKind } from '../sim/types.ts'
 
 /** Penjelasan "Ini apa?" per jenis perangkat. */
@@ -157,26 +158,44 @@ export const CONCEPTS: Concept[] = [
     analogy: 'Seperti satpam kos yang mengirim surat atas nama alamat kos, lalu mengantar balasannya ke kamar yang benar.',
     look: ['r1', 'internet'],
     trip: { src: 'hp2', dst: 'internet', kind: 'web' },
-    note: 'Setelah paket selesai, tekan Tabel jaringan di panel Kirim paket dan lihat baris NAT: IP dan port privat di kiri, IP publik dan port pengganti di kanan.',
+    note: 'Perhatikan tabel NAT di panel Kirim paket: barisnya baru muncul tepat saat paket tiba di Router Utama dan keluar ke Internet. IP dan port privat di kiri, IP publik dan port pengganti di kanan. Saat balasan masuk, baris yang sama disorot lagi.',
   },
   {
-    id: 'arp-icmp',
-    title: 'ARP dan ICMP',
-    text: 'Sebelum mengirim ke IP di jaringan yang sama, perangkat harus tahu MAC tujuannya. ARP bertanya ke semua perangkat ("siapa pemilik 192.168.10.20?"), lalu pemiliknya menjawab langsung. ICMP adalah protokol yang dipakai ping: echo request dikirim, echo reply kembali.',
-    analogy: 'ARP seperti berteriak di lorong menanyakan siapa yang bernama Budi, lalu Budi menjawab dari pintunya. Ping seperti mengetuk pintu dan menunggu ada yang menyahut.',
+    id: 'arp',
+    title: 'ARP',
+    text: 'Sebelum mengirim frame ke IP di jaringan yang sama, perangkat harus tahu MAC tujuannya. ARP bertanya ke semua perangkat di VLAN itu ("siapa pemilik 192.168.10.20?"), lalu pemiliknya menjawab langsung. Jawabannya disimpan di cache ARP supaya tidak perlu bertanya lagi.',
+    analogy: 'Seperti berteriak di lorong menanyakan siapa yang bernama Budi, lalu Budi menjawab dari pintunya. Setelah itu kamu mencatat nomor pintunya.',
     look: ['pc1', 'prn'],
     trip: { src: 'pc1', dst: 'prn', kind: 'ping' },
     fresh: true,
-    note: 'Cache ARP dikosongkan dulu, jadi langkah pertama adalah ARP request ke semua perangkat lalu ARP reply. Kirim sekali lagi: ARP tidak muncul karena MAC sudah tersimpan di cache.',
+    note: 'Cache ARP dikosongkan dulu, jadi langkah pertama adalah ARP request ke semua perangkat lalu ARP reply. Cache ARP PC baru terisi setelah jawabannya kembali. Kirim sekali lagi: ARP tidak muncul karena MAC sudah tersimpan.',
+  },
+  {
+    id: 'icmp',
+    title: 'ICMP dan Ping',
+    text: 'ICMP adalah protokol pesan kendali di lapisan IP. Ping memakai ICMP: Echo Request dikirim, Echo Reply kembali. ICMP tidak memakai port; untuk membedakan ping satu dengan yang lain, dipakai nomor ID. Pesan ICMP lain memberi tahu masalah, misalnya tujuan tidak terjangkau atau TTL habis.',
+    analogy: 'Ping seperti mengetuk pintu dan menunggu ada yang menyahut. Kalau tidak ada yang menyahut, belum tentu rumahnya kosong; bisa jadi pintunya tidak mau dibuka.',
+    look: ['pc1', 'srv'],
+    trip: { src: 'pc1', dst: 'srv', kind: 'ping' },
+    note: 'Lihat header ping: tidak ada port, yang ada ID ICMP. TTL turun satu di Router Inti. Saat ping ke Internet, ID ini ikut diterjemahkan oleh NAT.',
   },
   {
     id: 'ports',
-    title: 'Port TCP dan UDP, HTTP dan HTTPS',
-    text: 'Port menunjukkan aplikasi tujuan di dalam satu perangkat. TCP memastikan data sampai dan berurutan (dibuka dengan jabat tangan tiga langkah), UDP lebih ringan tanpa jaminan. DNS memakai UDP port 53. HTTP memakai TCP port 80 tanpa enkripsi, HTTPS memakai TCP port 443 dengan enkripsi TLS.',
-    analogy: 'IP adalah alamat gedung, port adalah nomor loket. HTTP seperti kartu pos yang bisa dibaca siapa saja, HTTPS seperti surat dalam amplop tersegel.',
+    title: 'Port TCP dan UDP',
+    text: 'Port menunjukkan aplikasi tujuan di dalam satu perangkat. TCP memastikan data sampai dan berurutan, dan dibuka dengan jabat tangan tiga langkah (SYN, SYN-ACK, ACK). UDP lebih ringan tanpa jaminan, cocok untuk pertanyaan singkat seperti DNS di port 53. Pengirim memakai port sementara (misalnya 51003), penerima memakai port layanan yang sudah dikenal.',
+    analogy: 'IP adalah alamat gedung, port adalah nomor loket. TCP seperti paket kurir dengan tanda terima, UDP seperti kartu pos yang langsung dikirim.',
     look: ['pc4', 'internet'],
     trip: { src: 'pc4', dst: 'internet', kind: 'web' },
-    note: 'Urutan langkahnya: DNS (UDP 53), jabat tangan TCP (SYN, SYN-ACK, ACK), jabat tangan TLS, lalu permintaan HTTPS ke port 443. Klik langkah di log untuk melihat port di header.',
+    note: 'Urutan langkahnya: DNS (UDP 53), jabat tangan TCP (SYN, SYN-ACK, ACK), jabat tangan TLS, lalu permintaan HTTPS ke port 443. Klik langkah di log untuk melihat port asal dan tujuan di header.',
+  },
+  {
+    id: 'http',
+    title: 'HTTP lawan HTTPS',
+    text: 'HTTP memakai TCP port 80 dan mengirim isi halaman tanpa enkripsi, jadi siapa pun di tengah jalan bisa membacanya. HTTPS memakai TCP port 443 dan membungkus HTTP dengan TLS: sebelum data dikirim, browser memeriksa sertifikat server dan kedua pihak membuat kunci rahasia bersama. Router dan switch tetap bisa membaca header IP dan port, tetapi tidak bisa membaca isinya.',
+    analogy: 'HTTP seperti kartu pos yang bisa dibaca kurir mana saja. HTTPS seperti surat dalam amplop tersegel yang hanya bisa dibuka penerimanya.',
+    look: ['pc4', 'r1', 'internet'],
+    trip: { src: 'pc4', dst: 'internet', kind: 'web' },
+    note: 'Simulasi ini memakai HTTPS. Perhatikan tahap TLS ClientHello dan ServerHello sebelum permintaan HTTPS. Langkah TLS diringkas.',
   },
   {
     id: 'gateway',
@@ -252,6 +271,12 @@ export interface Question {
   options: string[]
   answer: number
   why: string
+  /** Konsep latihan yang diuji soal ini. */
+  concept: ConceptId
+  /** Petunjuk kecil, lalu petunjuk yang lebih jelas. */
+  hints: [string, string]
+  /** Penjelasan jebakan per pilihan (kosong untuk jawaban benar). */
+  traps: (string | undefined)[]
 }
 
 export const QUIZ: Question[] = [
@@ -260,30 +285,45 @@ export const QUIZ: Question[] = [
     options: ['Router', 'Switch', 'Server DNS', 'Modem ISP'],
     answer: 1,
     why: 'Switch bekerja di jaringan lokal dan memakai tabel MAC. Router memakai IP address.',
+    concept: 'mac',
+    hints: ['Perangkat ini punya tabel berisi MAC dan port.', 'Perangkat ini ada di setiap lantai dan menyambungkan PC dengan kabel.'],
+    traps: ['Router memakai IP, bukan MAC, untuk memilih jalan.', undefined, 'Server DNS menerjemahkan nama, tidak meneruskan frame.', 'Modem ISP menyambungkan kantor ke Internet, bukan menyalurkan frame di dalam kantor.'],
   },
   {
     q: 'Saat paket melewati router, apa yang biasanya berubah?',
     options: ['IP asal dan tujuan', 'MAC asal dan tujuan, serta TTL berkurang satu', 'Isi pesan', 'Tidak ada yang berubah'],
     answer: 1,
     why: 'Router membuat frame baru untuk lompatan berikutnya, jadi MAC berganti, dan TTL berkurang satu. IP tetap, kecuali kena NAT.',
+    concept: 'gateway',
+    hints: ['Pikirkan amplop luar (MAC) dan alamat di surat (IP).', 'MAC hanya berlaku satu lompatan.'],
+    traps: ['IP hanya berubah kalau kena NAT. Di dalam kantor IP tetap.', undefined, 'Isi pesan tidak diubah oleh router.', 'Router selalu membuat frame baru dan mengurangi TTL.'],
   },
   {
     q: 'Sebuah PC mendapat IP 169.254.12.7. Apa penyebab yang paling mungkin?',
     options: ['DNS mati', 'PC tidak mendapat jawaban dari DHCP', 'Router salah tabel', 'Kabel terlalu panjang'],
     answer: 1,
     why: 'Alamat 169.254.x.x (APIPA) dibuat sendiri oleh perangkat saat tidak ada jawaban DHCP.',
+    concept: 'dhcp',
+    hints: ['Alamat 169.254.x.x punya nama khusus.', 'Alamat ini dibuat sendiri oleh perangkat saat tidak ada yang membagikan alamat.'],
+    traps: ['DNS mati tidak mengubah alamat IP perangkat.', undefined, 'Tabel routing tidak membagikan alamat ke PC.', 'Panjang kabel tidak menghasilkan alamat 169.254.'],
   },
   {
     q: 'Ping ke 198.51.100.80 berhasil, tetapi membuka www.example.com gagal. Layanan apa yang kemungkinan bermasalah?',
     options: ['DHCP', 'DNS', 'NAT', 'Switch'],
     answer: 1,
     why: 'Kalau IP bisa dijangkau tetapi nama tidak, berarti penerjemah nama (DNS) yang bermasalah.',
+    concept: 'dns',
+    hints: ['Ping memakai alamat IP langsung.', 'Siapa yang menerjemahkan nama menjadi alamat?'],
+    traps: ['DHCP mati membuat perangkat kehilangan alamat, sehingga ping juga gagal.', undefined, 'Kalau NAT mati, ping ke Internet juga gagal.', 'Kalau switch rusak, ping juga gagal.'],
   },
   {
     q: 'Dengan subnet mask 255.255.255.0, mana yang satu jaringan dengan 192.168.10.101?',
     options: ['192.168.10.20', '192.168.20.101', '192.168.30.10', '10.0.0.1'],
     answer: 0,
     why: 'Dengan /24, tiga angka pertama harus sama: 192.168.10.',
+    concept: 'ip',
+    hints: ['Dengan /24, tiga angka pertama harus sama.', 'Cari yang diawali 192.168.10.'],
+    traps: [undefined, 'Angka ketiga berbeda (20 dan 10), jadi beda jaringan.', 'Angka ketiga berbeda (30 dan 10), jadi beda jaringan.', 'Jaringannya sama sekali berbeda.'],
   },
   {
     q: 'Apa tugas NAT di Router Utama?',
@@ -295,42 +335,63 @@ export const QUIZ: Question[] = [
     ],
     answer: 2,
     why: 'NAT mengganti IP privat ke IP publik dan mencatatnya agar balasan bisa dikembalikan ke perangkat yang benar.',
+    concept: 'nat',
+    hints: ['Ini terjadi di perbatasan kantor dengan Internet.', 'IP privat tidak boleh keluar ke Internet apa adanya.'],
+    traps: ['Itu tugas DHCP.', 'Itu tugas DNS.', undefined, 'Itu tugas VLAN dan switch.'],
   },
   {
     q: 'Dua link menghubungkan dua router: cost 10 dan cost 100. Link mana yang dipilih OSPF?',
     options: ['Cost 100, karena lebih besar', 'Cost 10, karena biayanya paling kecil', 'Keduanya bergantian setiap paket', 'Yang kabelnya lebih pendek'],
     answer: 1,
     why: 'OSPF memilih total cost paling kecil. Link cost 100 baru dipakai kalau link cost 10 putus.',
+    concept: 'gateway',
+    hints: ['OSPF memilih jalan dengan biaya terkecil.', 'Bandingkan 10 dan 100.'],
+    traps: ['OSPF justru menghindari cost besar.', undefined, 'OSPF tidak bergantian per paket di jaringan ini.', 'Panjang kabel tidak dipakai OSPF secara langsung.'],
   },
   {
     q: 'Kenapa HP Tamu tidak bisa membuka website di Server Kantor?',
     options: ['Karena HP tidak punya MAC', 'Karena VLAN Tamu sengaja diblokir ke VLAN Staf dan Server', 'Karena server mati', 'Karena Wi-Fi lebih lambat dari kabel'],
     answer: 1,
     why: 'Jaringan tamu dipisah dengan VLAN dan dibatasi aturan di router agar tamu hanya bisa ke Internet.',
+    concept: 'vlan',
+    hints: ['Jaringan tamu sengaja dipisah.', 'Ada aturan di Router Inti untuk VLAN 20.'],
+    traps: ['Semua perangkat jaringan punya MAC.', undefined, 'Server Kantor hidup dan melayani staf.', 'Kecepatan Wi-Fi tidak membuat paket ditolak.'],
   },
   {
     q: 'Mana yang termasuk IP privat?',
     options: ['8.8.8.8', '203.0.113.2', '192.168.30.10', '198.51.100.80'],
     answer: 2,
     why: '192.168.x.x termasuk rentang privat. Alamat ini tidak diteruskan di Internet.',
+    concept: 'ip',
+    hints: ['Rentang privat antara lain 10.x, 172.16 sampai 31.x, dan 192.168.x.', 'Cari yang diawali 192.168.'],
+    traps: ['8.8.8.8 adalah alamat publik.', '203.0.113.2 adalah alamat publik contoh milik Router Utama.', undefined, '198.51.100.80 adalah alamat publik contoh di Internet.'],
   },
   {
     q: 'Switch menerima frame untuk MAC yang belum ada di tabelnya. Apa yang dilakukan switch?',
     options: ['Membuang frame', 'Mengirim frame ke semua port di VLAN yang sama', 'Mengirim ke router', 'Menunggu sampai MAC dikenal'],
     answer: 1,
     why: 'Ini disebut flooding. Setelah tujuan menjawab, switch mencatat MAC-nya dan berikutnya mengirim langsung.',
+    concept: 'mac',
+    hints: ['Istilahnya flooding.', 'Switch mengirim ke semua port di VLAN yang sama, lalu belajar dari jawabannya.'],
+    traps: ['Switch tidak membuang frame hanya karena belum kenal tujuannya.', undefined, 'Switch tidak menyerahkan frame lokal ke router.', 'Switch tidak menunggu; ia langsung mengirim ke semua port.'],
   },
   {
     q: 'Apa fungsi gateway pada konfigurasi IP sebuah PC?',
     options: ['Alamat router untuk paket ke luar jaringan sendiri', 'Alamat server DNS', 'Nama Wi-Fi', 'Alamat MAC switch'],
     answer: 0,
     why: 'Paket ke jaringan lain dikirim dulu ke gateway, yaitu alamat router di jaringan PC itu.',
+    concept: 'gateway',
+    hints: ['Gateway dipakai untuk tujuan di luar jaringan sendiri.', 'Alamatnya milik router.'],
+    traps: [undefined, 'Alamat DNS diatur di kolom tersendiri.', 'Nama Wi-Fi disebut SSID, bukan gateway.', 'Switch tidak dipakai sebagai gateway.'],
   },
   {
     q: 'Dua switch disambung dengan dua kabel dan STP dimatikan. Apa yang terjadi?',
     options: ['Kecepatan jadi dua kali lipat', 'Frame broadcast berputar terus dan jaringan banjir (broadcast storm)', 'Tidak ada pengaruh', 'Switch otomatis menjadi router'],
     answer: 1,
     why: 'Tanpa STP, frame broadcast berputar di lingkaran kabel tanpa henti. STP memblokir salah satu jalur untuk mencegahnya.',
+    concept: 'diagnosis',
+    hints: ['Frame broadcast bisa berputar di lingkaran kabel.', 'STP memblokir salah satu jalur untuk mencegahnya.'],
+    traps: ['Dua kabel tanpa STP tidak menggandakan kecepatan; justru membuat loop.', undefined, 'Loop sangat berpengaruh.', 'Switch tidak berubah jadi router.'],
   },
 ]
 

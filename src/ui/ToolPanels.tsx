@@ -1,5 +1,9 @@
-import { useState } from 'react'
-import { useApp, RT } from '../state/store.ts'
+import { useEffect, useRef, useState } from 'react'
+import { useApp } from '../state/store.ts'
+import { editTables } from '../state/tables.ts'
+import { Ask } from './Ask.tsx'
+import { ITEMS, CARD_PRACTICE } from '../practice/catalog.ts'
+import { startPractice } from './PracticePanel.tsx'
 import { Sheet } from './Sheet.tsx'
 import { IconAlert, IconFlag, IconQuiz, IconBook, IconCheck, IconUndo, IconSend } from './icons.tsx'
 import { SCENARIOS } from '../sim/scenarios.ts'
@@ -12,10 +16,10 @@ import { PACKET_COLOR } from '../lib/colors.ts'
 import type { PacketKind } from '../sim/types.ts'
 import { KIND_LABEL, clearRuntime } from '../sim/engine.ts'
 
-function trySend(src: string, dst: string, kind: PacketKind) {
+function trySend(src: string, dst: string, kind: PacketKind, predict?: boolean) {
   const st = useApp.getState()
   st.setForm({ src, dst, kind })
-  const t = sendMain(src, dst, kind)
+  const t = sendMain(src, dst, kind, predict === undefined ? undefined : { predict })
   st.set({ panel: 'send' })
   if (!t.ok && t.fail?.device) st.setFocus({ device: t.fail.device, link: t.fail.link })
   else st.setFocus(null)
@@ -221,40 +225,34 @@ export function MissionPanel() {
 export function QuizPanel() {
   const st = useApp.getState()
   const [i, setI] = useState(0)
-  const [pick, setPick] = useState<number | null>(null)
   const [score, setScore] = useState(0)
   const [finished, setFinished] = useState(false)
   const best = load<number>('kuis-terbaik', 0)
   const q = QUIZ[i]
-  const next = () => {
-    if (i + 1 >= QUIZ.length) {
-      setFinished(true)
-      if (score > best) save('kuis-terbaik', score)
-    } else {
-      setI(i + 1)
-      setPick(null)
-    }
+  const finish = (s: number) => {
+    setFinished(true)
+    if (s > best) save('kuis-terbaik', s)
   }
   return (
-    <Sheet side="left" label="Kuis" title="Kuis jaringan" sub={finished ? 'Selesai' : `Soal ${i + 1} dari ${QUIZ.length} · skor ${score}`} icon={<IconQuiz size={20} />} onClose={() => st.set({ panel: null })}>
+    <Sheet side="left" label="Kuis" title="Kuis jaringan" sub={finished ? 'Selesai' : `Soal ${i + 1} dari ${QUIZ.length} · skor ${String(score).replace('.', ',')}`} icon={<IconQuiz size={20} />} onClose={() => st.set({ panel: null })}>
       {finished ? (
         <div className="quiz-end">
           <p className="score">
-            {score} / {QUIZ.length}
+            {String(score).replace('.', ',')} / {QUIZ.length}
           </p>
           <p>
             {score === QUIZ.length
               ? 'Sempurna! Kamu sudah paham dasar-dasar jaringan.'
               : score >= QUIZ.length * 0.7
                 ? 'Bagus sekali. Coba ulangi untuk mendapatkan nilai sempurna.'
-                : 'Tidak apa-apa. Coba misi dan kartu konsep, lalu ulangi kuisnya.'}
+                : 'Tidak apa-apa. Coba latihan dan kartu konsep, lalu ulangi kuisnya.'}
           </p>
-          {best > 0 && <p className="muted small">Skor terbaik sebelumnya: {best}</p>}
+          <p className="muted small">Benar tanpa bantuan bernilai 1, dengan petunjuk atau di percobaan kedua bernilai setengah. Jawaban yang salah masuk ke Ulangi yang masih salah di panel Latihan.</p>
+          {best > 0 && <p className="muted small">Skor terbaik sebelumnya: {String(best).replace('.', ',')}</p>}
           <button
             className="btn primary"
             onClick={() => {
               setI(0)
-              setPick(null)
               setScore(0)
               setFinished(false)
             }}
@@ -264,40 +262,18 @@ export function QuizPanel() {
         </div>
       ) : (
         <div className="quiz">
-          <h3>{q.q}</h3>
-          <div className="opts" role="radiogroup" aria-label="Pilihan jawaban">
-            {q.options.map((o, k) => {
-              const state = pick === null ? '' : k === q.answer ? ' right' : k === pick ? ' wrong' : ''
-              return (
-                <button
-                  key={k}
-                  role="radio"
-                  aria-checked={pick === k}
-                  className={`opt${state}`}
-                  disabled={pick !== null}
-                  onClick={() => {
-                    setPick(k)
-                    if (k === q.answer) setScore(score + 1)
-                  }}
-                >
-                  <span className="opt-key" aria-hidden>
-                    {String.fromCharCode(65 + k)}
-                  </span>
-                  {o}
-                </button>
-              )
-            })}
-          </div>
-          {pick !== null && (
-            <div className={`alert ${pick === q.answer ? 'ok' : 'bad'}`} role="status">
-              <strong>{pick === q.answer ? 'Benar.' : 'Belum tepat.'}</strong> {q.why}
-            </div>
-          )}
-          {pick !== null && (
-            <button className="btn primary" onClick={next}>
-              {i + 1 >= QUIZ.length ? 'Lihat nilai' : 'Soal berikutnya'}
-            </button>
-          )}
+          <Ask
+            key={i}
+            q={{ id: `kuis-${i + 1}`, concept: q.concept, q: q.q, options: q.options, answer: q.answer, why: q.why, hints: q.hints, traps: q.traps }}
+            doneLabel={i + 1 >= QUIZ.length ? 'Lihat nilai' : 'Soal berikutnya'}
+            onDone={(r) => {
+              st.recordAnswer({ id: `kuis-${i + 1}`, concept: q.concept, q: q.q, options: q.options, answer: q.answer, why: q.why, hints: q.hints }, r)
+              const s = score + r.points
+              setScore(s)
+              if (i + 1 >= QUIZ.length) finish(s)
+              else setI(i + 1)
+            }}
+          />
         </div>
       )}
     </Sheet>
@@ -323,12 +299,20 @@ function Exercise({ q, a }: { q: string; a: string }) {
 
 export function ConceptPanel() {
   const st = useApp.getState()
-  const [open, setOpen] = useState<string | null>(CONCEPTS[0].id)
+  const want = useApp((s) => s.conceptOpen)
+  const [open, setOpen] = useState<string | null>(want ?? CONCEPTS[0].id)
+  const listRef = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (!want) return
+    setOpen(want)
+    st.set({ conceptOpen: null })
+    window.setTimeout(() => listRef.current?.querySelector(`[data-card="${want}"]`)?.scrollIntoView({ block: 'start' }), 60)
+  }, [want])
   return (
     <Sheet side="left" label="Kartu konsep" title="Kartu konsep" icon={<IconBook size={20} />} onClose={() => st.set({ panel: null })}>
-      <ul className="cards">
+      <ul className="cards" ref={listRef}>
         {CONCEPTS.map((c) => (
-          <li key={c.id} className={`card${open === c.id ? ' active' : ''}`}>
+          <li key={c.id} data-card={c.id} className={`card${open === c.id ? ' active' : ''}`}>
             <button className="card-toggle" aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
               <h3>{c.title}</h3>
             </button>
@@ -344,8 +328,8 @@ export function ConceptPanel() {
                     st.setFocus({ device: c.look[0], link: c.link })
                     if (c.trip) {
                       st.restoreAll()
-                      if (c.fresh) clearRuntime(RT)
-                      trySend(c.trip.src, c.trip.dst, c.trip.kind)
+                      if (c.fresh) editTables(clearRuntime)
+                      trySend(c.trip.src, c.trip.dst, c.trip.kind, false)
                       if (c.link) st.setFocus({ device: c.look[0], link: c.link })
                     } else {
                       st.select(c.select ?? c.look[c.look.length - 1])
@@ -356,6 +340,19 @@ export function ConceptPanel() {
                 >
                   Lihat di simulasi
                 </button>
+                {CARD_PRACTICE[c.id] && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      const it = ITEMS.find((x) => x.id === CARD_PRACTICE[c.id])
+                      if (!it) return
+                      st.set({ panel: it.kind === 'predict' ? 'send' : 'missions' })
+                      startPractice(it)
+                    }}
+                  >
+                    Latihan konsep ini
+                  </button>
+                )}
                 <p className="muted small">{c.note}</p>
               </div>
             )}

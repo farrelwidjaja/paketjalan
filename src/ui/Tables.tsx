@@ -1,6 +1,18 @@
-import { useApp, RT } from '../state/store.ts'
-import { routingTable, isRouter, isBridge, clearRuntime } from '../sim/engine.ts'
+import { useState } from 'react'
+import { useApp } from '../state/store.ts'
+import { editTables } from '../state/tables.ts'
+import { viewTables, viewTrip } from '../anim/player.ts'
+import { routingTable, isRouter, isBridge, clearRuntime, type NatEntry } from '../sim/engine.ts'
+import { isDocIp } from '../sim/ip.ts'
 import type { Device, Net } from '../sim/types.ts'
+
+/** Berlangganan perubahan langkah dan tabel supaya isi tabel selalu sesuai posisi langkah. */
+export function useTableView() {
+  useApp((s) => s.rev)
+  useApp((s) => s.log.shown)
+  useApp((s) => s.log.seg)
+  return viewTables()
+}
 
 /** Nama pemilik untuk sebuah MAC (perangkat atau antarmuka router). */
 function macOwners(net: Net) {
@@ -14,8 +26,8 @@ function macOwners(net: Net) {
 }
 
 export function ArpCache({ d, net }: { d: Device; net: Net }) {
-  useApp((s) => s.rev)
-  const rows = Object.entries(RT.arp[d.id] ?? {})
+  const view = useTableView()
+  const rows = Object.entries(view.rt.arp[d.id] ?? {})
   const owners = macOwners(net)
   return (
     <section>
@@ -33,13 +45,19 @@ export function ArpCache({ d, net }: { d: Device; net: Net }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map(([ip, v]) => (
-                <tr key={ip}>
-                  <td className="mono">{ip}</td>
-                  <td className="mono">{v.mac}</td>
-                  <td>{owners[v.mac.toLowerCase()] ?? '-'}</td>
-                </tr>
-              ))}
+              {rows.map(([ip, v]) => {
+                const fresh = view.freshArp.has(`${d.id}|${ip}`)
+                return (
+                  <tr key={ip} className={fresh ? 'flash-new' : undefined}>
+                    <td className="mono">
+                      {ip}
+                      {fresh && <span className="row-tag">Baru</span>}
+                    </td>
+                    <td className="mono">{v.mac}</td>
+                    <td>{owners[v.mac.toLowerCase()] ?? '-'}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -47,7 +65,9 @@ export function ArpCache({ d, net }: { d: Device; net: Net }) {
       <button
         className="btn small ghost"
         onClick={() => {
-          RT.arp[d.id] = {}
+          editTables((rt) => {
+            rt.arp[d.id] = {}
+          })
           useApp.getState().bump()
         }}
       >
@@ -175,7 +195,8 @@ export function DesignNotes({ d }: { d: Device }) {
 
 /** Isi jendela tabel jaringan: tabel MAC, cache ARP, tabel routing, NAT, dan cache DNS. */
 export function NetworkTables() {
-  useApp((s) => s.rev)
+  const view = useTableView()
+  const RT = view.rt
   const net = useApp((s) => s.net)
   const owners = macOwners(net)
   const bridges = Object.values(net.devices).filter((d) => isBridge(d))
@@ -185,12 +206,12 @@ export function NetworkTables() {
   return (
     <div className="net-tables">
       <p className="muted small">
-        Tabel ini terisi saat paket berjalan dan tetap tersimpan di antara pengiriman. Karena itu pengiriman kedua tidak perlu ARP broadcast dan switch tidak perlu flooding lagi. Kosongkan untuk melihat proses belajar dari awal.
+        Isi tabel mengikuti langkah yang sedang tampil: baris baru muncul tepat saat peristiwanya terjadi, dan hilang lagi kalau kamu mundur ke langkah sebelumnya. Isinya tetap tersimpan di antara pengiriman, jadi pengiriman kedua tidak perlu ARP broadcast dan switch tidak perlu flooding lagi.
       </p>
       <button
         className="btn small"
         onClick={() => {
-          clearRuntime(RT)
+          editTables(clearRuntime)
           useApp.getState().bump()
           useApp.getState().toast('Tabel MAC, cache ARP, tabel NAT, dan cache DNS dikosongkan.', 'info')
         }}
@@ -217,13 +238,19 @@ export function NetworkTables() {
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map(([mac, v]) => (
-                      <tr key={mac}>
-                        <td className="mono">{mac}</td>
-                        <td className="mono">{v.port}</td>
-                        <td>{owners[mac.toLowerCase()] ?? '-'}</td>
-                      </tr>
-                    ))}
+                    {rows.map(([mac, v]) => {
+                      const fresh = view.freshMac.has(`${b.id}|${mac}`)
+                      return (
+                        <tr key={mac} className={fresh ? 'flash-new' : undefined}>
+                          <td className="mono">
+                            {mac}
+                            {fresh && <span className="row-tag">Baru</span>}
+                          </td>
+                          <td className="mono">{v.port}</td>
+                          <td>{owners[mac.toLowerCase()] ?? '-'}</td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -247,13 +274,19 @@ export function NetworkTables() {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(RT.arp[d.id]).map(([ip, v]) => (
-                  <tr key={ip}>
-                    <td className="mono">{ip}</td>
-                    <td className="mono">{v.mac}</td>
-                    <td>{owners[v.mac.toLowerCase()] ?? '-'}</td>
-                  </tr>
-                ))}
+                {Object.entries(RT.arp[d.id]).map(([ip, v]) => {
+                  const fresh = view.freshArp.has(`${d.id}|${ip}`)
+                  return (
+                    <tr key={ip} className={fresh ? 'flash-new' : undefined}>
+                      <td className="mono">
+                        {ip}
+                        {fresh && <span className="row-tag">Baru</span>}
+                      </td>
+                      <td className="mono">{v.mac}</td>
+                      <td>{owners[v.mac.toLowerCase()] ?? '-'}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -261,6 +294,7 @@ export function NetworkTables() {
       ))}
 
       <h3>Tabel routing</h3>
+      <p className="muted small">Tabel routing tidak diisi oleh paket yang lewat. Isinya hanya berubah saat topologi berubah, misalnya link putus atau router mati, dan langsung dihitung ulang oleh OSPF saat itu juga.</p>
       {routers.map((r) => {
         const rows = routingTable(net, r.id)
         return (
@@ -314,11 +348,44 @@ export function NetworkTables() {
   )
 }
 
-export function NatRows() {
-  useApp((s) => s.rev)
-  const nat = RT.nat
-  if (nat.length === 0) return <p className="muted small">Masih kosong. Kirim paket dari dalam kantor ke Internet untuk mengisinya.</p>
-  const pt = (ip: string, p?: number) => (p === undefined ? ip : `${ip}:${p}`)
+const pt = (ip: string, p?: number) => (p === undefined ? ip : `${ip}:${p}`)
+const protoName = (p: string) => (/^TCP 443/.test(p) ? 'TCP 443 (HTTPS)' : /^UDP 53/.test(p) ? 'UDP 53 (DNS)' : p)
+
+function NatRow({ e, tag }: { e: NatEntry; tag?: 'new' | 'hit' }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <tr className={`${tag === 'new' ? 'flash-new' : tag === 'hit' ? 'flash-hit' : ''}${open ? ' row-open' : ''}`}>
+        <td className="mono">
+          <button className="row-btn" aria-expanded={open} onClick={() => setOpen(!open)} title="Klik untuk penjelasan baris ini">
+            {pt(e.inside, e.insidePort)}
+          </button>
+          {tag === 'new' && <span className="row-tag">Baru dibuat</span>}
+          {tag === 'hit' && <span className="row-tag">Dicocokkan</span>}
+        </td>
+        <td className="mono">{pt(e.outside, e.outsidePort)}</td>
+        <td className="mono">
+          {pt(e.dest, e.destPort)}
+          {isDocIp(e.dest) && <em className="docip"> alamat contoh</em>}
+          <div className="muted small">{protoName(e.proto)}</div>
+        </td>
+        <td>
+          <span className={`state ${e.state === 'aktif' ? 'on' : 'off'}`}>{e.state === 'aktif' ? 'Aktif' : 'Selesai'}</span>
+        </td>
+      </tr>
+      {open && (
+        <tr className="row-explain">
+          <td colSpan={4}>
+            Paket dari {pt(e.inside, e.insidePort)} keluar ke Internet sebagai {pt(e.outside, e.outsidePort)}. Balasan yang datang untuk {pt(e.outside, e.outsidePort)} diteruskan kembali ke {pt(e.inside, e.insidePort)}.{' '}
+            {e.state === 'aktif' ? 'Alur ini masih berjalan.' : 'Alur ini sudah tuntas; pemetaan akan kedaluwarsa kalau tidak dipakai lagi.'}
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+function NatTable({ rows, view }: { rows: NatEntry[]; view: ReturnType<typeof viewTables> }) {
   return (
     <div className="table-wrap">
       <table>
@@ -327,21 +394,50 @@ export function NatRows() {
             <th>Dalam (IP:port)</th>
             <th>Luar (IP:port)</th>
             <th>Tujuan</th>
+            <th>Status</th>
           </tr>
         </thead>
         <tbody>
-          {nat.map((e, i) => (
-            <tr key={i}>
-              <td className="mono">{pt(e.inside, e.insidePort)}</td>
-              <td className="mono">{pt(e.outside, e.outsidePort)}</td>
-              <td className="mono">
-                {pt(e.dest, e.destPort)}
-                <div className="muted small">{e.proto}</div>
-              </td>
-            </tr>
+          {rows.map((e) => (
+            <NatRow key={e.key} e={e} tag={view.freshNat.has(e.key) ? 'new' : view.hitNat.has(e.key) ? 'hit' : undefined} />
           ))}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/** Kenapa tabel NAT masih kosong untuk perjalanan yang sedang tampil. */
+function natEmptyReason(): string {
+  const t = viewTrip()
+  if (!t) return 'Belum ada pemetaan NAT. Pemetaan baru dibuat saat paket dari dalam kantor tiba di Router Utama dan keluar ke Internet.'
+  if (t.natUsed) return 'Belum ada pemetaan NAT. Paket ini nanti keluar ke Internet, tetapi pemetaannya baru dibuat tepat saat paket tiba di Router Utama.'
+  if (!t.ok && t.fail?.code === 'acl-guest') return 'Belum ada pemetaan NAT. Paket ini diblokir di Router Inti sebelum mencapai Router Utama, jadi tidak pernah melewati NAT.'
+  if (!t.ok) return 'Belum ada pemetaan NAT. Paket ini berhenti sebelum keluar ke Internet, jadi tidak melewati NAT.'
+  return 'Belum ada pemetaan NAT. Paket ini tetap di dalam jaringan kantor, dan NAT hanya terjadi saat paket keluar ke Internet lewat Router Utama.'
+}
+
+export function NatRows({ compact = false }: { compact?: boolean }) {
+  const view = useTableView()
+  const nat = view.rt.nat
+  const cur = nat.filter((e) => view.tripNat.has(e.key))
+  const old = nat.filter((e) => !view.tripNat.has(e.key))
+  const tripShown = !!viewTrip()
+  const main = tripShown ? cur : nat
+  return (
+    <div className="nat-rows">
+      {main.length === 0 ? <p className="muted small nat-empty">{natEmptyReason()}</p> : <NatTable rows={main} view={view} />}
+      {tripShown && old.length > 0 && (
+        <details className="nat-old">
+          <summary>Pemetaan dari pengiriman sebelumnya ({old.length}, sudah selesai)</summary>
+          <NatTable rows={old} view={view} />
+        </details>
+      )}
+      {!compact && (
+        <p className="muted small">
+          Status Aktif berarti alurnya masih berjalan. Setelah alur tuntas statusnya Selesai, dan router akan menghapus pemetaan yang tidak dipakai lagi setelah beberapa waktu. Klik alamat di kolom Dalam untuk penjelasan barisnya.
+        </p>
+      )}
     </div>
   )
 }

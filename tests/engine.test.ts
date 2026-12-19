@@ -1,5 +1,5 @@
 import { initialNet, cloneNet } from '../src/sim/topology.ts'
-import { planTrip, newRuntime, routingTable, stpBlocked, renewLease, hostCfg, pathName, applyLearn } from '../src/sim/engine.ts'
+import { planTrip, newRuntime, routingTable, stpBlocked, renewLease, hostCfg, pathName, applyLearn, applyTrip } from '../src/sim/engine.ts'
 import type { Runtime } from '../src/sim/engine.ts'
 import { SCENARIOS, restoreNormal } from '../src/sim/scenarios.ts'
 import { MISSIONS } from '../src/sim/missions.ts'
@@ -10,6 +10,8 @@ const VERBOSE = process.argv.includes('-v')
 function ok(c: boolean, msg: string) { if (c) pass++; else { failN++; console.log('  GAGAL:', msg) } }
 function trip(net: Net, s: string, d: string, k: PacketKind, rt = newRuntime()): Trip {
   const t = planTrip(net, rt, s, d, k)
+  // Tiru pemutar: semua langkah sudah tampil, jadi peristiwa tabel diterapkan.
+  applyTrip(rt, t)
   if (VERBOSE) {
     console.log(`\n== ${s} -> ${d} (${k}) ok=${t.ok} hops=${t.hops} ms=${t.ms} nat=${t.natUsed} backup=${t.usedBackup}`)
     console.log('   jalur:', pathName(net, t))

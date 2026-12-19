@@ -154,7 +154,17 @@ export interface Leg {
   /** Simulasi milidetik. */
   ms: number
   natUsed: boolean
+  /** Perubahan tabel (ARP, NAT, DNS) yang terjadi tepat saat langkah `step` di leg ini tampil. */
+  events?: { step: number; ev: TableEvent }[]
 }
+
+/** Satu perubahan tabel yang terikat pada satu langkah. */
+export type TableEvent =
+  | { t: 'arp'; dev: string; ip: string; mac: string }
+  | { t: 'nat'; key: string; inside: string; insidePort?: number; outside: string; outsidePort?: number; proto: string; dest: string; destPort?: number }
+  | { t: 'nat-hit'; key: string }
+  | { t: 'nat-end'; key: string }
+  | { t: 'dns'; name: string; ip: string }
 
 export interface Trip {
   kind: PacketKind

@@ -57,6 +57,12 @@ export function SettingsModal({ webgl }: { webgl: boolean }) {
       <Toggle label="Lalu lintas latar" desc="Paket kecil yang lalu-lalang seperti di kantor sungguhan" on={prefs.ambient} set={(v) => st.setPref('ambient', v)} />
       <Toggle label="Warna VLAN" desc="Oranye VLAN 10 Staf, hijau VLAN 20 Tamu, ungu VLAN 30 Server, biru es trunk" on={prefs.vlanColors} set={(v) => st.setPref('vlanColors', v)} />
       {webgl && <Toggle label="Tampilan 2D" desc="Peta datar dilihat dari atas, tetap bisa diklik" on={prefs.mode2d} set={(v) => st.setPref('mode2d', v)} />}
+      <Toggle
+        label="Mode prediksi"
+        desc="Saat paket dikirim, paket berhenti di titik penting dan bertanya dulu sebelum jawabannya dibuka. Pilihan ini diingat di browser."
+        on={prefs.predict}
+        set={(v) => st.setPref('predict', v)}
+      />
       <Toggle label="Suara" desc="Bunyi pelan saat paket lewat dan sampai. Mati sejak awal." on={prefs.sound} set={(v) => st.setPref('sound', v)} />
       <Toggle
         label="Kurangi gerakan"
