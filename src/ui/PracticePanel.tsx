@@ -109,8 +109,8 @@ function DiagnoseView({ item }: { item: PracticeItem }) {
         <Ask
           q={d.pre}
           label="Tebak dulu"
+          onSettle={(r) => st.recordAnswer(d.pre!, r)}
           onDone={(r) => {
-            st.recordAnswer(d.pre!, r)
             setPts((x) => ({ p: x.p + r.points, n: x.n + 1 }))
             st.setFocus(null)
             setStage('look')
@@ -168,8 +168,8 @@ function DiagnoseView({ item }: { item: PracticeItem }) {
               <Ask
                 q={d.cause}
                 doneLabel="Lihat bukti dan perbaikan"
+                onSettle={(r) => st.recordAnswer(d.cause, r)}
                 onDone={(r) => {
-                  st.recordAnswer(d.cause, r)
                   setPts((x) => ({ p: x.p + r.points, n: x.n + 1 }))
                   setStage('proof')
                   st.setFocus({ device: d.evidence.device, link: d.evidence.link })
@@ -259,8 +259,8 @@ function QuestionRun({ title, qs, onFinish, onExit, card }: { title: string; qs:
           q={qs[i]}
           doneLabel={i + 1 >= qs.length ? 'Lihat hasil' : 'Soal berikutnya'}
           skipLabel="Lewati soal ini"
+          onSettle={(r) => st.recordAnswer(qs[i], r)}
           onDone={(r) => {
-            st.recordAnswer(qs[i], r)
             st.setFocus(null)
             const np = pts + r.points
             setPts(np)

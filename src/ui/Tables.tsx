@@ -424,7 +424,7 @@ export function NatRows({ compact = false }: { compact?: boolean }) {
           <NatTable rows={old} view={view} />
         </details>
       )}
-      {!compact && (
+      {!compact && nat.length > 0 && (
         <p className="muted small">
           Status Aktif berarti alurnya masih berjalan. Setelah alur tuntas statusnya Selesai, dan router akan menghapus pemetaan yang tidak dipakai lagi setelah beberapa waktu. Tekan “Apa arti baris ini?” untuk penjelasan barisnya.
         </p>

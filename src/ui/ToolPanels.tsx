@@ -266,8 +266,8 @@ export function QuizPanel() {
             key={i}
             q={{ id: `kuis-${i + 1}`, concept: q.concept, q: q.q, options: q.options, answer: q.answer, why: q.why, hints: q.hints, traps: q.traps }}
             doneLabel={i + 1 >= QUIZ.length ? 'Lihat nilai' : 'Soal berikutnya'}
+            onSettle={(r) => st.recordAnswer({ id: `kuis-${i + 1}`, concept: q.concept, q: q.q, options: q.options, answer: q.answer, why: q.why, hints: q.hints }, r)}
             onDone={(r) => {
-              st.recordAnswer({ id: `kuis-${i + 1}`, concept: q.concept, q: q.q, options: q.options, answer: q.answer, why: q.why, hints: q.hints }, r)
               const s = score + r.points
               setScore(s)
               if (i + 1 >= QUIZ.length) finish(s)
@@ -321,38 +321,40 @@ export function ConceptPanel() {
                 <p>{c.text}</p>
                 <p className="analogy">{c.analogy}</p>
                 {c.exercise && <Exercise q={c.exercise.q} a={c.exercise.a} />}
-                <button
-                  className="btn primary"
-                  onClick={() => {
-                    cmd({ type: 'look', ids: c.look })
-                    st.setFocus({ device: c.look[0], link: c.link })
-                    if (c.trip) {
-                      st.restoreAll()
-                      if (c.fresh) editTables(clearRuntime)
-                      trySend(c.trip.src, c.trip.dst, c.trip.kind, false)
-                      if (c.link) st.setFocus({ device: c.look[0], link: c.link })
-                    } else {
-                      st.select(c.select ?? c.look[c.look.length - 1])
-                    }
-                    if (c.tables) st.set({ tablesOpen: true })
-                    st.toast(c.note, 'info')
-                  }}
-                >
-                  Lihat di simulasi
-                </button>
-                {CARD_PRACTICE[c.id] && (
+                <div className="actions">
                   <button
-                    className="btn"
+                    className="btn primary"
                     onClick={() => {
-                      const it = ITEMS.find((x) => x.id === CARD_PRACTICE[c.id])
-                      if (!it) return
-                      st.set({ panel: it.kind === 'predict' ? 'send' : 'missions' })
-                      startPractice(it)
+                      cmd({ type: 'look', ids: c.look })
+                      st.setFocus({ device: c.look[0], link: c.link })
+                      if (c.trip) {
+                        st.restoreAll()
+                        if (c.fresh) editTables(clearRuntime)
+                        trySend(c.trip.src, c.trip.dst, c.trip.kind, false)
+                        if (c.link) st.setFocus({ device: c.look[0], link: c.link })
+                      } else {
+                        st.select(c.select ?? c.look[c.look.length - 1])
+                      }
+                      if (c.tables) st.set({ tablesOpen: true })
+                      st.toast(c.note, 'info')
                     }}
                   >
-                    Latihan konsep ini
+                    Lihat di simulasi
                   </button>
-                )}
+                  {CARD_PRACTICE[c.id] && (
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        const it = ITEMS.find((x) => x.id === CARD_PRACTICE[c.id])
+                        if (!it) return
+                        st.set({ panel: it.kind === 'predict' ? 'send' : 'missions' })
+                        startPractice(it)
+                      }}
+                    >
+                      Latihan konsep ini
+                    </button>
+                  )}
+                </div>
                 <p className="muted small">{c.note}</p>
               </div>
             )}

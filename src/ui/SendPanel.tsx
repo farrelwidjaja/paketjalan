@@ -273,8 +273,10 @@ function PredictCard() {
         key={p.idx}
         q={p.q}
         label={inPractice ? 'Tebak dulu. Jawabanmu dicatat di progres latihan.' : 'Tebak dulu sebelum paket lanjut. Pertanyaan di simulasi bebas tidak memengaruhi skor.'}
-        onDone={(r) => {
+        onSettle={(r) => {
           if (inPractice) st.recordAnswer(p.q, r)
+        }}
+        onDone={() => {
           st.setFocus(null)
           answerAsk()
         }}

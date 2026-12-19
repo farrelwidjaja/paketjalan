@@ -80,6 +80,7 @@ function showProof(q: AskQ) {
 export function Ask({
   q,
   onDone,
+  onSettle,
   onSkip,
   skipLabel = 'Lewati pertanyaan',
   doneLabel = 'Lanjutkan',
@@ -87,6 +88,8 @@ export function Ask({
 }: {
   q: AskQ
   onDone: (r: AskResult) => void
+  /** Dipanggil sekali begitu jawaban final (benar atau dibuka), sebelum tombol lanjut ditekan. */
+  onSettle?: (r: AskResult) => void
   onSkip?: () => void
   skipLabel?: string
   doneLabel?: string
@@ -119,6 +122,16 @@ export function Ask({
     const points = revealed ? 0 : right && wrong.length === 0 && hints === 0 ? 1 : right ? 0.5 : 0
     return { correct: right, tries, hints, revealed, points }
   }
+
+  // Jawaban dicatat saat sudah final, supaya tetap tersimpan walau panel ditutup sebelum menekan tombol lanjut.
+  const settled = useRef<string | null>(null)
+  useEffect(() => {
+    if (!done || !onSettle) return
+    const key = `${q.id}|${q.q}`
+    if (settled.current === key) return
+    settled.current = key
+    onSettle(result())
+  }, [done, q.id, q.q])
 
   const pick = (k: number) => {
     if (done || wrong.includes(k)) return
