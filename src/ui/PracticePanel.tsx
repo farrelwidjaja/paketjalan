@@ -235,7 +235,7 @@ function QuestionRun({ title, qs, onFinish, onExit, card }: { title: string; qs:
       {finished ? (
         <>
           <div className="alert ok" role="status">
-            <IconCheck size={18} /> Skor {String(pts).replace('.', ',')} dari {answered} soal. Progres tersimpan di browser ini.
+            <IconCheck size={18} /> Skor {String(pts).replace('.', ',')} dari {answered} poin. Progres tersimpan di browser ini.
           </div>
           <div className="actions">
             {card && <CardLink id={card} />}
@@ -436,7 +436,7 @@ export function PracticePanel() {
         <p>{item.goal}</p>
         {pr.justDone === item.id ? (
           <div className="alert ok" role="status">
-            <IconCheck size={18} /> Selesai. Skor {String(pr.pts).replace('.', ',')} dari {pr.qs} pertanyaan.
+            <IconCheck size={18} /> Selesai. Skor {String(pr.pts).replace('.', ',')} dari {pr.qs} poin.
           </div>
         ) : (
           <p className="muted small">Pertanyaannya muncul di panel Kirim paket saat paket berhenti di titik penting.</p>

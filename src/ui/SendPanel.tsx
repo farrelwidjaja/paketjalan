@@ -311,7 +311,7 @@ function PracticeBanner() {
       {done ? (
         <>
           <p>
-            <IconCheck size={16} /> Selesai. Skor {String(pr.pts).replace('.', ',')} dari {pr.qs} pertanyaan. Progres tersimpan di browser ini.
+            <IconCheck size={16} /> Selesai. Skor {String(pr.pts).replace('.', ',')} dari {pr.qs} poin. Progres tersimpan di browser ini.
           </p>
           <div className="actions">
             {card && (
@@ -365,9 +365,10 @@ export function SendPanel() {
   const trip = log.trip
   const done = trip && !log.running && !log.stopped
   const selStep = sel !== null ? shown[sel] : null
-  const prevHdr = sel !== null ? shown.slice(0, sel).reverse().find((s) => s.hdr)?.hdr : null
+  const prevHdr = selStep && selStep.hdr && !selStep.hdr.proto.startsWith('ARP') ? shown.slice(0, sel!).reverse().find((s) => s.leg === selStep.leg && s.hdr && !s.hdr.proto.startsWith('ARP'))?.hdr : null
   const cur = shown[shown.length - 1]
-  const curPrevHdr = shown.slice(0, -1).reverse().find((s) => s.hdr)?.hdr ?? null
+  // Header pembanding: langkah sebelumnya di tahap yang sama, dari paket yang sama (bukan ARP).
+  const curPrevHdr = cur && cur.hdr && !cur.hdr.proto.startsWith('ARP') ? (shown.slice(0, -1).reverse().find((s) => s.leg === cur.leg && s.hdr && !s.hdr.proto.startsWith('ARP'))?.hdr ?? null) : null
   const internetTrip = !!trip && (trip.natUsed || trip.dst === 'internet' || trip.src === 'internet')
   const asking = log.ask !== null
 
