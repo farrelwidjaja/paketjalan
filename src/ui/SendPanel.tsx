@@ -594,7 +594,7 @@ export function SendPanel() {
               <NatRows compact />
             ) : (
               <p className="muted small nat-empty">
-                <IconInfo size={14} /> {trip.fail?.code === 'acl-guest' ? 'Tidak ada pemetaan NAT. Paket ini diblokir di Router Inti sebelum mencapai Router Utama.' : 'Tidak ada pemetaan NAT untuk paket ini. NAT hanya terjadi saat paket keluar ke Internet lewat Router Utama.'}
+                <IconInfo size={14} /> {done && trip.fail?.code === 'acl-guest' ? 'Tidak ada pemetaan NAT. Paket ini diblokir di Router Inti sebelum mencapai Router Utama.' : 'Tidak ada pemetaan NAT untuk paket ini. NAT hanya terjadi saat paket keluar ke Internet lewat Router Utama.'}
               </p>
             )}
           </section>

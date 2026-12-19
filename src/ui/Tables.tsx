@@ -396,10 +396,12 @@ function NatTable({ rows, view }: { rows: NatEntry[]; view: ReturnType<typeof vi
 }
 
 /** Kenapa tabel NAT masih kosong untuk perjalanan yang sedang tampil. */
-function natEmptyReason(): string {
+function natEmptyReason(finished: boolean): string {
   const t = viewTrip()
   if (!t) return 'Belum ada pemetaan NAT. Pemetaan baru dibuat saat paket dari dalam kantor tiba di Router Utama dan keluar ke Internet.'
   if (t.natUsed) return 'Belum ada pemetaan NAT. Paket ini nanti keluar ke Internet, tetapi pemetaannya baru dibuat tepat saat paket tiba di Router Utama.'
+  // Penyebab gagal baru diungkap setelah paket benar-benar berhenti, supaya tidak membocorkan jawaban tebakan.
+  if (!t.ok && !finished) return 'Belum ada pemetaan NAT. Pemetaan baru dibuat kalau paket tiba di Router Utama dan keluar ke Internet.'
   if (!t.ok && t.fail?.code === 'acl-guest') return 'Belum ada pemetaan NAT. Paket ini diblokir di Router Inti sebelum mencapai Router Utama, jadi tidak pernah melewati NAT.'
   if (!t.ok) return 'Belum ada pemetaan NAT. Paket ini berhenti sebelum keluar ke Internet, jadi tidak melewati NAT.'
   return 'Belum ada pemetaan NAT. Paket ini tetap di dalam jaringan kantor, dan NAT hanya terjadi saat paket keluar ke Internet lewat Router Utama.'
@@ -411,10 +413,11 @@ export function NatRows({ compact = false }: { compact?: boolean }) {
   const cur = nat.filter((e) => view.tripNat.has(e.key))
   const old = nat.filter((e) => !view.tripNat.has(e.key))
   const tripShown = !!viewTrip()
+  const finished = useApp((s) => !!s.log.trip && !s.log.running && !s.log.stopped)
   const main = tripShown ? cur : nat
   return (
     <div className="nat-rows">
-      {main.length === 0 ? <p className="muted small nat-empty">{natEmptyReason()}</p> : <NatTable rows={main} view={view} />}
+      {main.length === 0 ? <p className="muted small nat-empty">{natEmptyReason(finished)}</p> : <NatTable rows={main} view={view} />}
       {tripShown && old.length > 0 && (
         <details className="nat-old">
           <summary>Pemetaan dari pengiriman sebelumnya ({old.length}, sudah selesai)</summary>
