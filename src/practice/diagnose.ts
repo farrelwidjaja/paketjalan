@@ -62,10 +62,10 @@ export const DIAGNOSES: Record<string, Diagnosis> = {
       id: 'dx-dhcp-sebab',
       concept: 'dhcp',
       q: 'Apa penyebab Laptop Magang tidak bisa ke mana-mana?',
-      ...causeOpts('Layanan DHCP di Router Inti mati, jadi laptop hanya punya APIPA', [
-        ['Server Kantor mati', 'Jebakannya: PC Pemasaran masih bisa ping Server Kantor, jadi server hidup.'],
-        ['Kabel Switch Lantai 2 putus', 'Jebakannya: PC Pemasaran di switch yang sama masih jalan.'],
-        ['DNS mati', 'Jebakannya: ping ke alamat IP juga gagal, padahal ping tidak butuh DNS.'],
+      ...causeOpts('Layanan DHCP di Router Inti mati', [
+        ['Server Kantor mati sehingga tidak menjawab', 'Jebakannya: PC Pemasaran masih bisa ping Server Kantor, jadi server hidup.'],
+        ['Kabel dari Switch Lantai 2 ke lantai 1 putus', 'Jebakannya: PC Pemasaran di switch yang sama masih jalan.'],
+        ['DNS di Server Kantor tidak menjawab', 'Jebakannya: ping ke alamat IP juga gagal, padahal ping tidak butuh DNS.'],
       ]),
       why: 'Laptop Magang hanya punya alamat 169.254.x.x. Artinya tidak ada jawaban DHCP. PC lain masih punya sewa alamat lama, jadi untuk sementara masih jalan.',
       hints: ['Lihat alamat IP di detail Laptop Magang.', 'Alamat 169.254.x.x berarti perangkat tidak mendapat jawaban dari pembagi alamat.'],
@@ -96,8 +96,8 @@ export const DIAGNOSES: Record<string, Diagnosis> = {
       concept: 'dns',
       q: 'Ping ke alamat IP berhasil, tetapi membuka nama situs gagal. Apa penyebabnya?',
       ...causeOpts('Layanan DNS di Server Kantor mati', [
-        ['NAT di Router Utama mati', 'Jebakannya: ping ke Internet berhasil, dan ping juga melewati NAT. Jadi NAT bekerja.'],
-        ['Kabel WAN putus', 'Jebakannya: kalau kabel WAN putus, ping ke Internet juga gagal.'],
+        ['NAT di Router Utama berhenti bekerja', 'Jebakannya: ping ke Internet berhasil, dan ping juga melewati NAT. Jadi NAT bekerja.'],
+        ['Kabel WAN ke penyedia internet putus', 'Jebakannya: kalau kabel WAN putus, ping ke Internet juga gagal.'],
         ['PC Desain tidak punya gateway', 'Jebakannya: tanpa gateway, ping ke Internet juga gagal.'],
       ]),
       why: 'Ping memakai alamat IP langsung, jadi tidak butuh DNS. Membuka situs butuh DNS untuk menerjemahkan nama menjadi IP. Hanya bagian itu yang gagal.',
@@ -127,10 +127,10 @@ export const DIAGNOSES: Record<string, Diagnosis> = {
       id: 'dx-acl-sebab',
       concept: 'vlan',
       q: 'Kenapa HP Staf ditolak ke Server Kantor tetapi bisa ke Internet?',
-      ...causeOpts('HP Staf tersambung ke SSID Tamu, jadi masuk VLAN 20 dan kena ACL isolasi tamu', [
-        ['Server Kantor mati', 'Jebakannya: perangkat staf lain masih bisa ke Server Kantor.'],
-        ['DNS mati', 'Jebakannya: website Internet dari HP yang sama terbuka, jadi DNS bekerja.'],
-        ['Access point rusak', 'Jebakannya: HP Staf masih bisa ke Internet lewat access point yang sama.'],
+      ...causeOpts('HP Staf tersambung ke SSID Tamu (VLAN 20)', [
+        ['Server Kantor mati sejak pagi', 'Jebakannya: perangkat staf lain masih bisa ke Server Kantor.'],
+        ['DNS tidak bisa menjawab nama apa pun', 'Jebakannya: website Internet dari HP yang sama terbuka, jadi DNS bekerja.'],
+        ['Access point Wi-Fi rusak dan putus-putus', 'Jebakannya: HP Staf masih bisa ke Internet lewat access point yang sama.'],
       ]),
       why: 'Detail HP Staf menunjukkan alamat 192.168.20.x dari SSID Tamu. Router Inti menolak lalu lintas dari VLAN 20 ke VLAN Server, tetapi tetap mengizinkan ke Internet.',
       hints: ['Lihat alamat IP HP Staf sekarang. Jaringan mana itu?', 'Aturan ACL di Router Inti menolak VLAN 20 ke VLAN 10 dan 30.'],
@@ -160,10 +160,10 @@ export const DIAGNOSES: Record<string, Diagnosis> = {
       id: 'dx-cable-sebab',
       concept: 'diagnosis',
       q: 'Paket di dalam satu VLAN berhasil, tetapi semua yang perlu router gagal. Apa penyebabnya?',
-      ...causeOpts('Kabel antara Switch Lantai 1 dan Router Inti putus', [
-        ['Printer Lantai 1 rusak', 'Jebakannya: justru ping ke printer yang berhasil.'],
-        ['DHCP mati', 'Jebakannya: PC Resepsionis masih punya alamat 192.168.10.x yang sah.'],
-        ['Router Utama mati', 'Jebakannya: kalau hanya Router Utama yang mati, PC masih bisa ke Server Kantor lewat Router Inti.'],
+      ...causeOpts('Kabel Switch Lantai 1 ke Router Inti putus', [
+        ['Printer Lantai 1 rusak dan membanjiri jaringan', 'Jebakannya: justru ping ke printer yang berhasil.'],
+        ['Layanan DHCP mati sehingga tidak ada alamat', 'Jebakannya: PC Resepsionis masih punya alamat 192.168.10.x yang sah.'],
+        ['Router Utama mati total', 'Jebakannya: kalau hanya Router Utama yang mati, PC masih bisa ke Server Kantor lewat Router Inti.'],
       ]),
       why: 'Switch masih bisa menyambungkan perangkat satu VLAN, jadi ping ke printer berhasil. Gateway semua VLAN ada di Router Inti, dan jalan ke sana hanya satu kabel. Kalau kabel itu putus, semua yang perlu router gagal.',
       hints: ['Apa bedanya ping ke printer dan ke server?', 'Satu-satunya jalan dari switch ke gateway adalah satu kabel.'],
@@ -192,10 +192,10 @@ export const DIAGNOSES: Record<string, Diagnosis> = {
       id: 'dx-dup-sebab',
       concept: 'diagnosis',
       q: 'Kenapa balasan untuk PC Keuangan tidak sampai?',
-      ...causeOpts('Laptop Admin memakai IP yang sama dengan PC Keuangan', [
-        ['Server Kantor menolak PC Keuangan', 'Jebakannya: Server Kantor menjawab, tetapi jawabannya tidak sampai ke perangkat yang benar.'],
-        ['Kabel PC Keuangan putus', 'Jebakannya: paket dari PC Keuangan berhasil sampai ke server, jadi kabelnya tersambung.'],
-        ['DNS mati', 'Jebakannya: ping ke alamat IP tidak butuh DNS.'],
+      ...causeOpts('Laptop Admin memakai IP yang sama', [
+        ['Server Kantor memblokir PC Keuangan', 'Jebakannya: Server Kantor menjawab, tetapi jawabannya tidak sampai ke perangkat yang benar.'],
+        ['Kabel PC Keuangan ke switch putus', 'Jebakannya: paket dari PC Keuangan berhasil sampai ke server, jadi kabelnya tersambung.'],
+        ['DNS gagal menerjemahkan nama server', 'Jebakannya: ping ke alamat IP tidak butuh DNS.'],
       ]),
       why: 'Laptop Admin diberi IP manual 192.168.10.102, sama dengan alamat PC Keuangan. Saat Router Inti bertanya lewat ARP siapa pemilik alamat itu, ada dua yang menjawab.',
       hints: ['Bandingkan alamat IP PC Keuangan dan Laptop Admin.', 'Setiap perangkat di satu jaringan butuh alamat yang unik.'],
@@ -227,10 +227,10 @@ export const DIAGNOSES: Record<string, Diagnosis> = {
       id: 'dx-gw-sebab',
       concept: 'gateway',
       q: 'Satu jaringan berhasil, beda jaringan gagal. Apa penyebabnya?',
-      ...causeOpts('Gateway PC Pemasaran salah ketik (192.168.10.254, tidak ada pemiliknya)', [
-        ['IP PC Pemasaran salah subnet', 'Jebakannya: ping ke PC Desain di 192.168.10.x berhasil, jadi IP-nya satu jaringan.'],
-        ['Server Kantor mati', 'Jebakannya: perangkat lain masih bisa ke Server Kantor.'],
-        ['Switch Lantai 2 rusak', 'Jebakannya: ping ke PC Desain lewat switch yang sama berhasil.'],
+      ...causeOpts('Gateway PC Pemasaran salah ketik', [
+        ['IP PC Pemasaran berada di subnet lain', 'Jebakannya: ping ke PC Desain di 192.168.10.x berhasil, jadi IP-nya satu jaringan.'],
+        ['Server Kantor mati atau dimatikan', 'Jebakannya: perangkat lain masih bisa ke Server Kantor.'],
+        ['Switch Lantai 2 rusak dan membuang frame', 'Jebakannya: ping ke PC Desain lewat switch yang sama berhasil.'],
       ]),
       why: 'Untuk tujuan di jaringan lain, PC mengirim ke gateway. Gateway 192.168.10.254 tidak dimiliki perangkat mana pun, jadi pertanyaan ARP tidak dijawab dan paket tidak pernah berangkat. Gateway yang benar 192.168.10.1.',
       hints: ['Lihat isi kolom gateway di detail PC Pemasaran.', 'Gateway VLAN 10 adalah alamat Router Inti di jaringan itu.'],

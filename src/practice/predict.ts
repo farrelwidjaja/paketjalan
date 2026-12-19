@@ -66,8 +66,8 @@ export function buildPredictions(trip: Trip, net: Net, max = 4): Map<number, Ask
         id: `pr-arp`,
         concept: 'arp',
         q: `${nm(net, s.device ?? trip.src)} belum tahu MAC milik ${owner}. Ke siapa pertanyaan ARP ini dikirim?`,
-        ...arrange('Ke semua perangkat di VLAN yang sama (broadcast)', [
-          ['Langsung ke pemilik IP itu saja', 'Jebakannya: pengirim belum tahu MAC pemilik IP itu, jadi ia tidak bisa mengirim langsung. Itulah alasan ARP ada.'],
+        ...arrange('Ke semua perangkat di VLAN (broadcast)', [
+          ['Langsung ke pemilik IP itu, sekali kirim', 'Jebakannya: pengirim belum tahu MAC pemilik IP itu, jadi ia tidak bisa mengirim langsung. Itulah alasan ARP ada.'],
           ['Ke Router Utama untuk ditanyakan ke Internet', 'Jebakannya: ARP hanya berlaku di satu jaringan lokal dan tidak pernah melewati router.'],
         ]),
         why: 'Pengirim belum tahu MAC tujuan, jadi ARP request dikirim sebagai broadcast ke MAC ff:ff:ff:ff:ff:ff. Semua perangkat di VLAN itu menerimanya, tetapi hanya pemilik IP yang menjawab.',
@@ -150,8 +150,8 @@ export function buildPredictions(trip: Trip, net: Net, max = 4): Map<number, Ask
           id: 'pr-ip-tetap',
           concept: 'ip',
           q: `Saat paket melewati ${nm(net, s.device)}, apakah IP asal berubah atau tetap?`,
-          ...arrange('Tetap, yang berganti hanya MAC dan TTL', [
-            ['Berubah menjadi IP router', 'Jebakannya: router membuat amplop Ethernet baru (MAC), tetapi alamat IP di dalamnya tidak ia ganti.'],
+          ...arrange('Tetap, hanya MAC dan TTL yang berganti', [
+            ['Berubah menjadi IP router yang dilewati', 'Jebakannya: router membuat amplop Ethernet baru (MAC), tetapi alamat IP di dalamnya tidak ia ganti.'],
             ['Berubah menjadi IP publik 203.0.113.2', 'Jebakannya: IP publik hanya dipakai saat paket keluar ke Internet lewat NAT di Router Utama. Paket ini tetap di dalam kantor.'],
           ]),
           why: 'Di dalam jaringan kantor, IP asal dan tujuan tetap sama dari awal sampai akhir. Router hanya membuat amplop Ethernet baru (MAC baru) dan mengurangi TTL.',
@@ -167,10 +167,10 @@ export function buildPredictions(trip: Trip, net: Net, max = 4): Map<number, Ask
         id: 'pr-nat',
         concept: 'nat',
         q: `Paket dari ${sender} akan keluar ke Internet. Perangkat apa yang membuat pemetaan NAT, dan kapan?`,
-        ...arrange(`${nm(net, s.device)}, tepat saat paket tiba dan keluar ke Internet`, [
+        ...arrange(`${nm(net, s.device)}, saat paket tiba di sana`, [
           [`${sender}, sebelum paket berangkat`, `Jebakannya: ${sender} tidak tahu apa-apa soal IP publik. Ia mengirim dengan IP privatnya sendiri.`],
-          ['Router Inti, saat ARP pertama', 'Jebakannya: ARP hanya mencari MAC di jaringan lokal. Router Inti tidak terhubung ke Internet.'],
-          ['Switch Lantai 1, saat flooding', 'Jebakannya: switch tidak membaca atau mengganti alamat IP.'],
+          ['Router Inti, saat ARP pertama dikirim', 'Jebakannya: ARP hanya mencari MAC di jaringan lokal. Router Inti tidak terhubung ke Internet.'],
+          ['Switch Lantai 1, saat frame di-flood', 'Jebakannya: switch tidak membaca atau mengganti alamat IP.'],
         ]),
         why: `${nm(net, s.device)} adalah router perbatasan ke Internet. Pemetaan NAT dibuat saat paket benar-benar tiba di sana dan akan keluar, bukan sebelumnya. Perhatikan tabel NAT: barisnya muncul tepat di langkah ini.`,
         hints: ['NAT terjadi di perbatasan antara jaringan kantor dan Internet.', 'Hanya satu router yang punya link ke penyedia internet.'],
@@ -183,7 +183,7 @@ export function buildPredictions(trip: Trip, net: Net, max = 4): Map<number, Ask
         id: 'pr-nat-balik',
         concept: 'nat',
         q: `Balasan dari Internet tiba di ${nm(net, s.device)}. Apa yang dilakukan router dengan tabel NAT?`,
-        ...arrange('Mencocokkan baris yang sama, lalu mengembalikan IP dan port privat', [
+        ...arrange('Mencocokkan baris yang sama di tabel', [
           ['Membuat baris baru untuk balasan', 'Jebakannya: balasan adalah bagian dari percakapan yang sama, jadi baris lama dipakai lagi.'],
           ['Membuang balasan karena tujuannya IP publik', 'Jebakannya: IP publik itu milik Router Utama sendiri, dan tabel NAT memberi tahu ke mana balasan harus diteruskan.'],
         ]),
@@ -198,9 +198,9 @@ export function buildPredictions(trip: Trip, net: Net, max = 4): Map<number, Ask
         id: 'pr-acl',
         concept: 'vlan',
         q: `Paket dari ${srcName} (VLAN Tamu) menuju ${dstName}. Apakah paket tamu ini boleh masuk ke VLAN kantor?`,
-        ...arrange('Tidak, Router Inti menolaknya dengan aturan ACL', [
-          ['Boleh, karena satu gedung', 'Jebakannya: satu gedung bukan berarti satu jaringan. VLAN Tamu sengaja dipisah.'],
-          ['Tidak, switch membuangnya karena beda MAC', 'Jebakannya: switch meneruskan frame ke gateway seperti biasa. Yang memutuskan menolak adalah router dengan ACL.'],
+        ...arrange('Tidak, ACL di Router Inti menolaknya', [
+          ['Boleh, karena masih satu gedung kantor', 'Jebakannya: satu gedung bukan berarti satu jaringan. VLAN Tamu sengaja dipisah.'],
+          ['Tidak, switch membuang frame beda MAC', 'Jebakannya: switch meneruskan frame ke gateway seperti biasa. Yang memutuskan menolak adalah router dengan ACL.'],
         ]),
         why: 'Router Inti punya aturan ACL isolasi tamu: paket dari 192.168.20.0/24 ke VLAN Staf dan VLAN Server ditolak. Tamu tetap boleh ke Internet.',
         hints: ['VLAN Tamu sengaja dipisah dari jaringan kantor.', 'Antar-VLAN harus lewat router, dan router itu punya daftar aturan.'],
