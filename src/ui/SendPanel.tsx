@@ -646,7 +646,7 @@ export function SendPanel() {
           </button>
         </>
       )}
-      {!trip && <p className="muted">Pilih asal, tujuan, dan jenis paket, lalu tekan Kirim paket. Kamu akan melihat paket berjalan dan penjelasan tiap langkahnya. Dengan mode prediksi, paket berhenti di titik penting dan bertanya dulu.</p>}
+      {!trip && <p className="muted send-intro">Pilih asal, tujuan, dan jenis paket, lalu tekan Kirim paket. Kamu akan melihat paket berjalan dan penjelasan tiap langkahnya. Dengan mode prediksi, paket berhenti di titik penting dan bertanya dulu.</p>}
     </Sheet>
   )
 }
