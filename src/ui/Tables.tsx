@@ -354,56 +354,44 @@ const protoName = (p: string) => (/^TCP 443/.test(p) ? 'TCP 443 (HTTPS)' : /^UDP
 function NatRow({ e, tag }: { e: NatEntry; tag?: 'new' | 'hit' }) {
   const [open, setOpen] = useState(false)
   return (
-    <>
-      <tr className={`${tag === 'new' ? 'flash-new' : tag === 'hit' ? 'flash-hit' : ''}${open ? ' row-open' : ''}`}>
-        <td className="mono">
-          <button className="row-btn" aria-expanded={open} onClick={() => setOpen(!open)} title="Klik untuk penjelasan baris ini">
-            {pt(e.inside, e.insidePort)}
-          </button>
-          {tag === 'new' && <span className="row-tag">Baru dibuat</span>}
-          {tag === 'hit' && <span className="row-tag">Dicocokkan</span>}
-        </td>
-        <td className="mono">{pt(e.outside, e.outsidePort)}</td>
-        <td className="mono">
+    <li className={`nat-card${tag === 'new' ? ' flash-new' : tag === 'hit' ? ' flash-hit' : ''}`}>
+      <div className="nat-card-top">
+        {tag === 'new' && <span className="row-tag">Baru dibuat</span>}
+        {tag === 'hit' && <span className="row-tag">Dicocokkan</span>}
+        <span className={`state ${e.state === 'aktif' ? 'on' : 'off'}`}>{e.state === 'aktif' ? 'Aktif' : 'Selesai'}</span>
+        <span className="muted small">{protoName(e.proto)}</span>
+      </div>
+      <dl className="nat-map">
+        <dt>Dalam</dt>
+        <dd className="mono">{pt(e.inside, e.insidePort)}</dd>
+        <dt>Luar</dt>
+        <dd className="mono">{pt(e.outside, e.outsidePort)}</dd>
+        <dt>Tujuan</dt>
+        <dd className="mono">
           {pt(e.dest, e.destPort)}
           {isDocIp(e.dest) && <em className="docip"> alamat contoh</em>}
-          <div className="muted small">{protoName(e.proto)}</div>
-        </td>
-        <td>
-          <span className={`state ${e.state === 'aktif' ? 'on' : 'off'}`}>{e.state === 'aktif' ? 'Aktif' : 'Selesai'}</span>
-        </td>
-      </tr>
+        </dd>
+      </dl>
+      <button className="row-btn small" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Tutup penjelasan' : 'Apa arti baris ini?'}
+      </button>
       {open && (
-        <tr className="row-explain">
-          <td colSpan={4}>
-            Paket dari {pt(e.inside, e.insidePort)} keluar ke Internet sebagai {pt(e.outside, e.outsidePort)}. Balasan yang datang untuk {pt(e.outside, e.outsidePort)} diteruskan kembali ke {pt(e.inside, e.insidePort)}.{' '}
-            {e.state === 'aktif' ? 'Alur ini masih berjalan.' : 'Alur ini sudah tuntas; pemetaan akan kedaluwarsa kalau tidak dipakai lagi.'}
-          </td>
-        </tr>
+        <p className="row-explain small">
+          Paket dari {pt(e.inside, e.insidePort)} keluar ke Internet sebagai {pt(e.outside, e.outsidePort)}. Balasan yang datang untuk {pt(e.outside, e.outsidePort)} diteruskan kembali ke {pt(e.inside, e.insidePort)}.{' '}
+          {e.state === 'aktif' ? 'Alur ini masih berjalan.' : 'Alur ini sudah tuntas; pemetaan akan kedaluwarsa kalau tidak dipakai lagi.'}
+        </p>
       )}
-    </>
+    </li>
   )
 }
 
 function NatTable({ rows, view }: { rows: NatEntry[]; view: ReturnType<typeof viewTables> }) {
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Dalam (IP:port)</th>
-            <th>Luar (IP:port)</th>
-            <th>Tujuan</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((e) => (
-            <NatRow key={e.key} e={e} tag={view.freshNat.has(e.key) ? 'new' : view.hitNat.has(e.key) ? 'hit' : undefined} />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="nat-list" aria-label="Baris tabel NAT">
+      {rows.map((e) => (
+        <NatRow key={e.key} e={e} tag={view.freshNat.has(e.key) ? 'new' : view.hitNat.has(e.key) ? 'hit' : undefined} />
+      ))}
+    </ul>
   )
 }
 
@@ -435,7 +423,7 @@ export function NatRows({ compact = false }: { compact?: boolean }) {
       )}
       {!compact && (
         <p className="muted small">
-          Status Aktif berarti alurnya masih berjalan. Setelah alur tuntas statusnya Selesai, dan router akan menghapus pemetaan yang tidak dipakai lagi setelah beberapa waktu. Klik alamat di kolom Dalam untuk penjelasan barisnya.
+          Status Aktif berarti alurnya masih berjalan. Setelah alur tuntas statusnya Selesai, dan router akan menghapus pemetaan yang tidak dipakai lagi setelah beberapa waktu. Tekan “Apa arti baris ini?” untuk penjelasan barisnya.
         </p>
       )}
     </div>
