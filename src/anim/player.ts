@@ -181,8 +181,10 @@ function reveal(m: Main) {
   while (m.shown < m.tl.flat.length && m.tl.flat[m.shown].gsi <= m.cursor) {
     const idx = m.shown
     if (m.preds.has(idx) && !m.answered.has(idx)) {
+      // Paket berhenti tepat di perangkat langkah itu sampai pertanyaannya dijawab.
       m.wait = idx
       m.paused = true
+      m.elapsed = 0
       break
     }
     m.shown++
@@ -470,7 +472,7 @@ function tickMain(dt: number, speed: number) {
   visuals.push(v)
   player.main = v
   // Header mengikuti paket yang sedang bergerak; saat berhenti di sebuah langkah, header langkah itu yang tampil.
-  if (m.elapsed > 0 && seg.hdr) player.mainHdr = seg.hdr
+  if (m.elapsed > 0 && !m.paused && m.wait === null && seg.hdr) player.mainHdr = seg.hdr
 }
 
 function tick(now: number) {

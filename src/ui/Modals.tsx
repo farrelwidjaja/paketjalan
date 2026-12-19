@@ -133,7 +133,7 @@ export function HelpModal() {
           <strong>Gangguan:</strong> putus kabel, matikan router, DHCP, atau DNS, lalu pulihkan.
         </li>
         <li>
-          <strong>Misi:</strong> enam tantangan dengan petunjuk bertahap.
+          <strong>Latihan:</strong> jalur bertingkat berisi misi, tebak langkah, diagnosis gangguan, dan latihan hitung, dengan progres yang tersimpan di browser ini.
         </li>
         <li>
           <strong>Tur:</strong> perkenalan singkat dari Internet sampai Wi-Fi.

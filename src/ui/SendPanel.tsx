@@ -261,10 +261,14 @@ function PredictCard() {
   const st = useApp.getState()
   const practice = useApp((s) => s.practice)
   const p = pendingAsk()
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (p) window.setTimeout(() => box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30)
+  }, [p?.idx])
   if (!p) return null
   const inPractice = !!practice.active && ITEMS.find((x) => x.id === practice.active)?.kind === 'predict'
   return (
-    <section className="predict" aria-label="Pertanyaan prediksi">
+    <section className="predict" aria-label="Pertanyaan prediksi" ref={box}>
       <Ask
         key={p.idx}
         q={p.q}
@@ -343,9 +347,11 @@ export function SendPanel() {
     setSel(null)
   }, [log.trip])
   useEffect(() => {
+    // Saat ada pertanyaan prediksi, pertanyaannya yang ditampilkan, bukan log.
+    if (log.ask !== null) return
     const el = listRef.current?.querySelector('li.step:last-of-type') as HTMLElement | null
-    if (el && (log.running || log.paused)) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [log.shown, log.running, log.paused])
+    if (el && log.running && !log.paused) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [log.shown, log.running, log.paused, log.ask])
 
   const send = () => {
     st.setFocus(null)

@@ -332,8 +332,9 @@ export function FollowChip() {
   const running = useApp((s) => s.log.running)
   const follow = useApp((s) => s.prefs.followPacket)
   const ask = useApp((s) => s.log.ask)
+  const paused = useApp((s) => s.log.paused)
   const st = useApp.getState()
-  if (!running || ask !== null) return null
+  if (!running || paused || ask !== null) return null
   return (
     <div className="follow-chip" role="status">
       <IconFollow size={16} />
