@@ -53,6 +53,7 @@ function along(pts: { x: number; y: number }[], t: number) {
 
 export function View2D() {
   const net = useApp((s) => s.net)
+  const hideIssues = useApp((s) => !!s.practice.hideIssues)
   useApp((s) => s.rev)
   const prefs = useApp((s) => s.prefs)
   const selected = useApp((s) => s.selected)
@@ -451,7 +452,7 @@ export function View2D() {
         {devices.map((d) => {
           const p = pos2(d)
           const r = devR(d)
-          const issue = deviceIssue(net, d)
+          const issue = hideIssues ? null : deviceIssue(net, d)
           const sel = d.id === selected
           const em = d.id === hovered || d.id === tapped || focus?.device === d.id
           const col = d.online ? DEVICE_COLOR[d.type] : '#6B6560'

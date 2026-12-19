@@ -27,6 +27,7 @@ function subline(d: Device, net: ReturnType<typeof useApp.getState>['net']) {
  */
 export function Labels() {
   const net = useApp((s) => s.net)
+  const hideIssues = useApp((s) => !!s.practice.hideIssues)
   useApp((s) => s.rev)
   const refs = useRef<Record<string, HTMLButtonElement | null>>({})
   const lines = useRef<Record<string, SVGLineElement | null>>({})
@@ -164,7 +165,7 @@ export function Labels() {
         ))}
       </svg>
       {devices.map((d) => {
-        const issue = deviceIssue(net, d)
+        const issue = hideIssues ? null : deviceIssue(net, d)
         const emph = d.id === selected || d.id === hovered || d.id === tapped
         return (
           <button

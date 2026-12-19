@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../state/store.ts'
 import { Sheet } from './Sheet.tsx'
 import { Ask } from './Ask.tsx'
@@ -76,6 +76,12 @@ function DiagnoseView({ item }: { item: PracticeItem }) {
   const [pts, setPts] = useState({ p: 0, n: 0 })
   const net = useApp((s) => s.net)
   const afterT = res['after']
+
+  useEffect(() => {
+    const hide = stage === 'pre' || stage === 'look' || stage === 'cause'
+    useApp.getState().setPractice({ hideIssues: hide })
+    return () => useApp.getState().setPractice({ hideIssues: false })
+  }, [stage])
 
   const exit = () => {
     st.restoreAll()

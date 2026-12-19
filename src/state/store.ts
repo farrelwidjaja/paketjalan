@@ -97,6 +97,8 @@ export interface PracticeState {
   pts: number
   qs: number
   justDone: string | null
+  /** Saat diagnosis belum dijawab, tanda peringatan di peta disembunyikan agar penyebabnya tidak langsung terlihat. */
+  hideIssues?: boolean
 }
 
 interface TourState {
