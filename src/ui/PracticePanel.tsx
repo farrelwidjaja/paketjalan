@@ -54,11 +54,14 @@ function useTest() {
 function TestResult({ t }: { t?: Trip }) {
   if (!t) return null
   const net = useApp.getState().net
-  const stop = t.fail?.device ? net.devices[t.fail.device]?.name : undefined
+  // Tempat paket benar-benar berhenti (bukan perangkat penyebab), supaya tidak membocorkan jawaban.
+  const legs = t.legs.filter((l) => l.segs.length > 0)
+  const last = legs.length ? legs[legs.length - 1].segs[legs[legs.length - 1].segs.length - 1].to : t.src
+  const stop = net.devices[last]?.name
   return (
     <span className={`test-res ${t.ok ? 'ok-t' : 'bad-t'}`}>
       {t.ok ? <IconCheck size={14} /> : <IconAlert size={14} />} {t.ok ? 'Berhasil' : t.fail?.code === 'acl-guest' ? 'Terblokir' : 'Gagal'}
-      {!t.ok && stop ? `, berhenti di ${stop}` : ''}
+      {!t.ok && stop ? (legs.length ? `, berhenti di ${stop}` : `, tidak keluar dari ${stop}`) : ''}
     </span>
   )
 }
