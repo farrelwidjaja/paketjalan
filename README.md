@@ -2,7 +2,17 @@
 
 Simulasi jaringan komputer 3D interaktif untuk belajar: kirim paket dan lihat rutenya hop demi hop, buka isi header (IP, MAC, TTL, NAT), putuskan kabel atau matikan router lalu perbaiki, ikuti tur, kerjakan misi dan kuis, atau rakit jaringan sendiri.
 
+Coba langsung: https://paketjalan.vercel.app/
+
 Semua berjalan di browser. Tidak ada login, database, atau pelacakan. Progres dan pengaturan disimpan di `localStorage` perangkatmu sendiri.
+
+## Teknologi
+
+- Vite, React 19, TypeScript
+- three.js lewat React Three Fiber, drei, dan postprocessing
+- SVG untuk peta 2D
+- zustand untuk keadaan aplikasi
+- Deploy di Vercel
 
 ## Menjalankan
 
